@@ -12,7 +12,16 @@ import {
   previewCheckoutTotals,
   upsertDemoCustomerFromOrder,
 } from '../services/checkoutService';
-import { fetchProductReviews, fetchPublicOffers, submitProductReview, subscribeNewsletter } from '../services/storefrontService';
+import {
+  fetchProductReviews,
+  fetchPublicBanners,
+  fetchPublicBusinessSettings,
+  fetchPublicCategories,
+  fetchPublicOffers,
+  fetchPublicProducts,
+  submitProductReview,
+  subscribeNewsletter,
+} from '../services/storefrontService';
 import {
   cancelMyOrder,
   deleteMyAddress,
@@ -494,5 +503,76 @@ describe('customer order history & address fallback', () => {
 
     const updated = await updateStaffTaskStatus({ taskId: created.id, status: 'completed', note: 'Baked and glazed' });
     expect(updated.status).toBe('completed');
+  });
+
+  it('serves cached homepage images, categories, banners, and products when anonymous RLS returns empty', async () => {
+    const makeChain = (res) => ({
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue(res),
+      then: (resolve) => resolve(res),
+    });
+
+    // 1. Authenticated visit populates storefront cache with real image URLs
+    supabaseClientModule.requireSupabase.mockReturnValue({
+      from: (tbl) => {
+        if (tbl === 'business_settings') {
+          return makeChain({ data: { store_name: 'Bite & Bliss', logo_url: 'https://cdn.example/logo.png' }, error: null });
+        }
+        if (tbl === 'categories') {
+          return makeChain({
+            data: [{ id: 'cat-1', name: 'Cakes', slug: 'cakes', image_url: 'https://cdn.example/cakes.jpg', is_active: true }],
+            error: null,
+          });
+        }
+        if (tbl === 'banners') {
+          return makeChain({
+            data: [{ id: 'ban-1', title: 'Festive Collection', image_url: 'https://cdn.example/banner.jpg', is_active: true }],
+            error: null,
+          });
+        }
+        if (tbl === 'products') {
+          return makeChain({
+            data: [
+              {
+                id: 'prod-1',
+                name: 'Truffle Royale',
+                slug: 'truffle-royale',
+                is_active: true,
+                is_featured: true,
+                selling_price: 950,
+                product_images: [{ id: 'img-1', image_url: 'https://cdn.example/truffle.jpg', is_primary: true }],
+              },
+            ],
+            error: null,
+          });
+        }
+        return makeChain({ data: [], error: null });
+      },
+    });
+
+    await fetchPublicBusinessSettings();
+    await fetchPublicCategories();
+    await fetchPublicBanners();
+    await fetchPublicProducts();
+
+    // 2. Subsequent logged-out (anon) visit returns [] / null from RLS -> cache keeps exact images visible
+    supabaseClientModule.requireSupabase.mockReturnValue({
+      from: (tbl) =>
+        tbl === 'business_settings'
+          ? makeChain({ data: null, error: null })
+          : makeChain({ data: [], error: null }),
+    });
+
+    const anonSettings = await fetchPublicBusinessSettings();
+    const anonCats = await fetchPublicCategories();
+    const anonBanners = await fetchPublicBanners();
+    const anonProducts = await fetchPublicProducts();
+
+    expect(anonSettings?.logo_url).toBe('https://cdn.example/logo.png');
+    expect(anonCats[0]?.image_url).toBe('https://cdn.example/cakes.jpg');
+    expect(anonBanners[0]?.image_url).toBe('https://cdn.example/banner.jpg');
+    expect(anonProducts[0]?.product_images[0]?.image_url).toBe('https://cdn.example/truffle.jpg');
   });
 });

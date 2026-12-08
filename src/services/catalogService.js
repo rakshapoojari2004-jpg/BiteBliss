@@ -1,5 +1,6 @@
 import { requireSupabase } from './supabaseClient';
 import { logAdminAction } from './authService';
+import { updatePublicStorefrontCache } from './storefrontService';
 
 // ---- CATEGORIES ----
 export async function fetchCategories() {
@@ -10,7 +11,9 @@ export async function fetchCategories() {
     .order('display_order', { ascending: true })
     .order('name', { ascending: true });
   if (error) throw error;
-  return data || [];
+  const rows = data || [];
+  updatePublicStorefrontCache({ categories: rows.filter((c) => c.is_active !== false) });
+  return rows;
 }
 
 export async function saveCategory(payload, existingId = null) {
@@ -75,16 +78,18 @@ export async function fetchProducts() {
     .from('products')
     .select(`
       *,
-      category:categories!products_category_id_fkey(id, name),
-      subcategory:categories!products_subcategory_id_fkey(id, name),
+      category:categories!products_category_id_fkey(id, name, slug),
+      subcategory:categories!products_subcategory_id_fkey(id, name, slug),
       supplier:suppliers(id, name),
-      product_images(id, image_url, is_primary, display_order),
-      product_variants(id),
-      inventory_items(id, stock_quantity, available_quantity, track_inventory)
+      product_images(id, image_url, alt_text, is_primary, display_order),
+      product_variants(id, variant_name, weight_label, weight_grams, flavour, is_eggless, price_adjustment, selling_price_override, is_available, is_active, display_order),
+      inventory_items(id, variant_id, stock_quantity, reserved_quantity, available_quantity, low_stock_threshold, track_inventory, allow_backorder)
     `)
     .order('created_at', { ascending: false });
   if (error) throw error;
-  return data || [];
+  const rows = data || [];
+  updatePublicStorefrontCache({ products: rows.filter((p) => p.is_active !== false) });
+  return rows;
 }
 
 export async function fetchProductById(id) {

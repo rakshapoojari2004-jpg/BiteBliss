@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { useAuth } from './AuthContext';
 import { fetchPublicBusinessSettings, fetchPublicCategories } from '../services/storefrontService';
 
 const DEFAULT_SETTINGS = {
@@ -32,6 +33,7 @@ const DEFAULT_SETTINGS = {
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
+  const { user } = useAuth();
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -54,7 +56,7 @@ export function StoreProvider({ children }) {
 
   useEffect(() => {
     refreshStore();
-  }, [refreshStore]);
+  }, [refreshStore, user?.id]);
 
   const value = useMemo(
     () => ({

@@ -15,8 +15,48 @@ const PUBLIC_PRODUCT_SELECT = `
   product_reviews(id, rating, is_approved)
 `;
 
+const STOREFRONT_CACHE_KEY = 'bb_public_storefront_cache_v1';
+
+export function readPublicStorefrontCache() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STOREFRONT_CACHE_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function updatePublicStorefrontCache(partial) {
+  try {
+    if (typeof localStorage === 'undefined' || !partial || typeof partial !== 'object') return;
+    const prev = readPublicStorefrontCache();
+    const next = { ...prev };
+    if (partial.settings !== undefined) next.settings = partial.settings;
+    if (Array.isArray(partial.categories)) next.categories = partial.categories;
+    if (Array.isArray(partial.banners)) next.banners = partial.banners;
+    if (Array.isArray(partial.products)) next.products = partial.products;
+    if (Array.isArray(partial.deliveryZones)) next.deliveryZones = partial.deliveryZones;
+    if (Array.isArray(partial.deliverySlots)) next.deliverySlots = partial.deliverySlots;
+    next.updatedAt = new Date().toISOString();
+    localStorage.setItem(STOREFRONT_CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function filterActiveBanners(list) {
+  const now = new Date();
+  return (list || []).filter((b) => {
+    if (b.is_active === false) return false;
+    if (b.start_at && new Date(b.start_at) > now) return false;
+    if (b.end_at && new Date(b.end_at) < now) return false;
+    return true;
+  });
+}
+
 export async function fetchPublicBusinessSettings() {
-  if (!isSupabaseConfigured) return null;
+  if (!isSupabaseConfigured) return readPublicStorefrontCache().settings || null;
   const client = requireSupabase();
   const { data, error } = await client
     .from('business_settings')
@@ -25,12 +65,22 @@ export async function fetchPublicBusinessSettings() {
     )
     .eq('singleton_key', 'default')
     .maybeSingle();
-  if (error) throw error;
-  return data;
+  if (error) {
+    const cached = readPublicStorefrontCache().settings;
+    if (cached && (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501')) {
+      return cached;
+    }
+    throw error;
+  }
+  if (data) {
+    updatePublicStorefrontCache({ settings: data });
+    return data;
+  }
+  return readPublicStorefrontCache().settings || null;
 }
 
 export async function fetchPublicCategories() {
-  if (!isSupabaseConfigured) return [];
+  if (!isSupabaseConfigured) return readPublicStorefrontCache().categories || [];
   const client = requireSupabase();
   const { data, error } = await client
     .from('categories')
@@ -38,8 +88,18 @@ export async function fetchPublicCategories() {
     .eq('is_active', true)
     .order('display_order', { ascending: true })
     .order('name', { ascending: true });
-  if (error) throw error;
-  return data || [];
+  if (error) {
+    const cached = readPublicStorefrontCache().categories;
+    if (Array.isArray(cached) && (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501')) {
+      return cached;
+    }
+    throw error;
+  }
+  if (Array.isArray(data) && data.length > 0) {
+    updatePublicStorefrontCache({ categories: data });
+    return data;
+  }
+  return readPublicStorefrontCache().categories || [];
 }
 
 export async function fetchPublicCollections() {
@@ -61,7 +121,7 @@ export async function fetchPublicCollections() {
 }
 
 export async function fetchPublicBanners() {
-  if (!isSupabaseConfigured) return [];
+  if (!isSupabaseConfigured) return filterActiveBanners(readPublicStorefrontCache().banners || []);
   const client = requireSupabase();
   const { data, error } = await client
     .from('banners')
@@ -69,14 +129,28 @@ export async function fetchPublicBanners() {
     .eq('is_active', true)
     .order('display_order', { ascending: true })
     .order('created_at', { ascending: false });
-  if (error) throw error;
+  if (error) {
+    const cached = filterActiveBanners(readPublicStorefrontCache().banners || []);
+    if (cached.length > 0 && (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501')) {
+      return cached;
+    }
+    throw error;
+  }
 
-  const now = new Date();
-  return (data || []).filter((b) => {
-    if (b.start_at && new Date(b.start_at) > now) return false;
-    if (b.end_at && new Date(b.end_at) < now) return false;
-    return true;
-  });
+  const active = filterActiveBanners(data);
+  if (active.length > 0) {
+    updatePublicStorefrontCache({ banners: active });
+    return active;
+  }
+  return filterActiveBanners(readPublicStorefrontCache().banners || []);
+}
+
+function applyProductQueryFilters(list, { featuredOnly = false, bestsellerOnly = false, limit = null } = {}) {
+  let out = (list || []).filter((p) => p.is_active !== false);
+  if (featuredOnly) out = out.filter((p) => p.is_featured);
+  if (bestsellerOnly) out = out.filter((p) => p.is_bestseller);
+  if (limit) out = out.slice(0, limit);
+  return out;
 }
 
 export async function fetchPublicProducts({
@@ -84,7 +158,13 @@ export async function fetchPublicProducts({
   bestsellerOnly = false,
   limit = null,
 } = {}) {
-  if (!isSupabaseConfigured) return [];
+  if (!isSupabaseConfigured) {
+    return applyProductQueryFilters(readPublicStorefrontCache().products || [], {
+      featuredOnly,
+      bestsellerOnly,
+      limit,
+    });
+  }
   const client = requireSupabase();
   let query = client
     .from('products')
@@ -96,7 +176,7 @@ export async function fetchPublicProducts({
   if (bestsellerOnly) query = query.eq('is_bestseller', true);
   if (limit) query = query.limit(limit);
 
-  const { data, error } = await query;
+  let { data, error } = await query;
   if (error) {
     // Fallback without product_reviews if Phase 2 migration hasn't been executed yet
     if (error.message?.includes('product_reviews') || isMissingDatabaseObjectError(error)) {
@@ -106,16 +186,57 @@ export async function fetchPublicProducts({
       if (bestsellerOnly) fbQuery = fbQuery.eq('is_bestseller', true);
       if (limit) fbQuery = fbQuery.limit(limit);
       const fb = await fbQuery;
-      if (fb.error) throw fb.error;
-      return fb.data || [];
+      data = fb.data;
+      error = fb.error;
+    }
+  }
+
+  if (error) {
+    const cached = applyProductQueryFilters(readPublicStorefrontCache().products || [], {
+      featuredOnly,
+      bestsellerOnly,
+      limit,
+    });
+    if (cached.length > 0 && (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501')) {
+      return cached;
     }
     throw error;
   }
-  return data || [];
+
+  if (Array.isArray(data) && data.length > 0) {
+    if (!featuredOnly && !bestsellerOnly && !limit) {
+      updatePublicStorefrontCache({ products: data });
+    }
+    return data;
+  }
+
+  return applyProductQueryFilters(readPublicStorefrontCache().products || [], {
+    featuredOnly,
+    bestsellerOnly,
+    limit,
+  });
+}
+
+function normalizeProductDetailArrays(product) {
+  if (!product) return null;
+  const copy = { ...product };
+  copy.product_images = [...(copy.product_images || [])].sort(
+    (a, b) => (a.display_order ?? 0) - (b.display_order ?? 0)
+  );
+  copy.product_variants = (copy.product_variants || [])
+    .filter((v) => v.is_active !== false)
+    .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+  copy.product_customization_options = (copy.product_customization_options || [])
+    .filter((o) => o.is_active !== false)
+    .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
+  return copy;
 }
 
 export async function fetchPublicProductBySlug(slug) {
-  if (!isSupabaseConfigured) return null;
+  if (!isSupabaseConfigured) {
+    const cached = (readPublicStorefrontCache().products || []).find((p) => p.slug === slug);
+    return normalizeProductDetailArrays(cached);
+  }
   const client = requireSupabase();
   const detailSelect = `
     ${PUBLIC_PRODUCT_SELECT},
@@ -143,17 +264,19 @@ export async function fetchPublicProductBySlug(slug) {
     error = fb.error;
   }
 
-  if (error) throw error;
-  if (!data) return null;
+  if (error) {
+    const cached = (readPublicStorefrontCache().products || []).find((p) => p.slug === slug);
+    if (cached && (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501')) {
+      return normalizeProductDetailArrays(cached);
+    }
+    throw error;
+  }
+  if (!data) {
+    const cached = (readPublicStorefrontCache().products || []).find((p) => p.slug === slug);
+    return normalizeProductDetailArrays(cached);
+  }
 
-  data.product_images = (data.product_images || []).sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
-  data.product_variants = (data.product_variants || [])
-    .filter((v) => v.is_active !== false)
-    .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
-  data.product_customization_options = (data.product_customization_options || [])
-    .filter((o) => o.is_active !== false)
-    .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
-  return data;
+  return normalizeProductDetailArrays(data);
 }
 
 const DEMO_REVIEWS_KEY = 'bb_demo_reviews_v1';
@@ -276,18 +399,30 @@ export async function submitProductReview({
 }
 
 export async function fetchPublicDeliveryConfig() {
-  if (!isSupabaseConfigured) return { zones: [], slots: [] };
+  if (!isSupabaseConfigured) {
+    const cached = readPublicStorefrontCache();
+    return {
+      zones: cached.deliveryZones || [],
+      slots: cached.deliverySlots || [],
+    };
+  }
   const client = requireSupabase();
   const [zonesRes, slotsRes] = await Promise.all([
     client.from('delivery_zones').select('*').eq('is_active', true).order('zone_name'),
     client.from('delivery_slots').select('*').eq('is_active', true).order('display_order').order('start_time'),
   ]);
-  if (zonesRes.error) throw zonesRes.error;
-  if (slotsRes.error) throw slotsRes.error;
-  return {
-    zones: zonesRes.data || [],
-    slots: slotsRes.data || [],
-  };
+  const cached = readPublicStorefrontCache();
+  const zones = !zonesRes.error && (zonesRes.data || []).length > 0 ? zonesRes.data : cached.deliveryZones || [];
+  const slots = !slotsRes.error && (slotsRes.data || []).length > 0 ? slotsRes.data : cached.deliverySlots || [];
+  if (!zonesRes.error && (zonesRes.data || []).length > 0) {
+    updatePublicStorefrontCache({ deliveryZones: zonesRes.data });
+  }
+  if (!slotsRes.error && (slotsRes.data || []).length > 0) {
+    updatePublicStorefrontCache({ deliverySlots: slotsRes.data });
+  }
+  if (zonesRes.error && zones.length === 0) throw zonesRes.error;
+  if (slotsRes.error && slots.length === 0) throw slotsRes.error;
+  return { zones, slots };
 }
 
 export async function fetchPublicOffers() {

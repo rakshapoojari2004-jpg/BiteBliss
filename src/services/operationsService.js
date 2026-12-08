@@ -1,5 +1,6 @@
 import { createEphemeralSupabaseClient, requireSupabase } from './supabaseClient';
 import { logAdminAction } from './authService';
+import { updatePublicStorefrontCache } from './storefrontService';
 
 // ---- TAX CONFIGURATIONS ----
 export async function fetchTaxConfigurations() {
@@ -63,7 +64,9 @@ export async function fetchBanners() {
     .order('display_order', { ascending: true })
     .order('created_at', { ascending: false });
   if (error) throw error;
-  return data || [];
+  const rows = data || [];
+  updatePublicStorefrontCache({ banners: rows.filter((b) => b.is_active !== false) });
+  return rows;
 }
 
 export async function saveBanner(payload, existingId = null) {
@@ -135,6 +138,7 @@ export async function fetchBusinessSettings() {
   const client = requireSupabase();
   const { data, error } = await client.from('business_settings').select('*').eq('singleton_key', 'default').single();
   if (error) throw error;
+  if (data) updatePublicStorefrontCache({ settings: data });
   return data;
 }
 
@@ -147,6 +151,7 @@ export async function updateBusinessSettings(id, payload) {
     .select()
     .single();
   if (error) throw error;
+  if (data) updatePublicStorefrontCache({ settings: data });
   await logAdminAction({
     action: 'business_settings.updated',
     entityType: 'business_settings',

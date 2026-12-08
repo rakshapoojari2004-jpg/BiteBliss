@@ -13,6 +13,7 @@ import {
   Truck,
 } from 'lucide-react';
 import emblemImg from '../../assets/emblem.png';
+import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -28,6 +29,7 @@ import { formatCurrency, formatDate, getErrorMessage } from '../../utils/formatt
 import { computeVariantAndProductPricing, getPrimaryImage } from '../../utils/pricing';
 
 export function HomePage() {
+  const { user } = useAuth();
   const { settings, topCategories } = useStore();
   const toast = useToast();
 
@@ -66,7 +68,7 @@ export function HomePage() {
   useEffect(() => {
     document.title = `${settings?.store_name || 'Bite & Bliss'} — Luxury Patisserie`;
     load();
-  }, [load, settings?.store_name]);
+  }, [load, settings?.store_name, user?.id]);
 
   const symbol = settings?.currency_symbol || '₹';
   const heroBanner = banners.find((b) => b.placement === 'hero') || null;
@@ -78,7 +80,7 @@ export function HomePage() {
   const specialImg = specialHighlight ? getPrimaryImage(specialHighlight) : null;
   const specialPricing = specialHighlight ? computeVariantAndProductPricing(specialHighlight) : null;
 
-  const heroImageUrl = heroBanner?.image_url || specialImg?.image_url || null;
+  const heroImageUrl = heroBanner?.image_url || specialImg?.image_url || promoBanners[0]?.image_url || null;
 
   const handleCopyCoupon = async (code) => {
     try {

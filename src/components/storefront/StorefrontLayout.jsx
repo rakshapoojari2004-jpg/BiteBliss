@@ -13,7 +13,7 @@ import { Footer } from './Footer';
 
 export function StorefrontLayout() {
   const { settings, categories, topCategories } = useStore();
-  const { isAuthenticated, isAuthorizedAdmin, isAuthorizedStaff } = useAuth();
+  const { user, isAuthenticated, isAuthorizedAdmin, isAuthorizedStaff } = useAuth();
   const { itemCount, setDrawerOpen } = useCart();
   const { wishlistIds } = useWishlist();
 
@@ -43,7 +43,7 @@ export function StorefrontLayout() {
         setAnnouncementBanner(ann);
       })
       .catch(() => {});
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     if (!mobileMenuOpen) return undefined;
