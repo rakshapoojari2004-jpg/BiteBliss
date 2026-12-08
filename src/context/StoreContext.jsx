@@ -1,6 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { fetchPublicBusinessSettings, fetchPublicCategories } from '../services/storefrontService';
+import {
+  fetchPublicBanners,
+  fetchPublicBusinessSettings,
+  fetchPublicCategories,
+  fetchPublicProducts,
+} from '../services/storefrontService';
 
 const DEFAULT_SETTINGS = {
   store_name: 'Bite & Bliss',
@@ -33,7 +38,8 @@ const DEFAULT_SETTINGS = {
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
-  const { user } = useAuth();
+  const { session, user, isAuthenticated } = useAuth();
+  const authUserId = user?.id || session?.user?.id || null;
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -49,14 +55,18 @@ export function StoreProvider({ children }) {
         setSettings({ ...DEFAULT_SETTINGS, ...s });
       }
       setCategories(cats || []);
+      if (isAuthenticated) {
+        // Warm product and banner caches from any authenticated route (including /account or /admin)
+        Promise.allSettled([fetchPublicProducts(), fetchPublicBanners()]).catch(() => {});
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
     refreshStore();
-  }, [refreshStore, user?.id]);
+  }, [refreshStore, authUserId]);
 
   const value = useMemo(
     () => ({

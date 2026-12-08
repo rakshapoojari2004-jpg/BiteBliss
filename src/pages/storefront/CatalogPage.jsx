@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { CakeSlice, Filter, Search, SlidersHorizontal, X } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 import { fetchPublicCollections, fetchPublicProducts } from '../../services/storefrontService';
 import { Button, EmptyState, ErrorBanner, LoadingState } from '../../components/common/UI';
@@ -17,6 +18,7 @@ const PAGE_SIZE = 12;
 export function CatalogPage({ mode = 'shop' }) {
   const { slug } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { session, user } = useAuth();
   const { settings, categories, topCategories } = useStore();
 
   const [products, setProducts] = useState([]);
@@ -92,7 +94,7 @@ export function CatalogPage({ mode = 'shop' }) {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, user?.id, session?.user?.id]);
 
   const activeCategory = useMemo(
     () => (mode === 'category' && slug ? categories.find((c) => c.slug === slug) : null),
