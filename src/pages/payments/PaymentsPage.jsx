@@ -4,7 +4,7 @@ import { RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import {
-  fetchAdminPayments,
+  fetchAdminPaymentLedger,
   fetchWebhookEvents,
   initiateAdminRefund,
   reconcileAdminPayment,
@@ -25,6 +25,7 @@ export function PaymentsPage() {
   const [webhooks, setWebhooks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [missingMigration, setMissingMigration] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -43,8 +44,8 @@ export function PaymentsPage() {
     setLoading(true);
     setError('');
     try {
-      const [payData, hookData] = await Promise.all([
-        fetchAdminPayments({
+      const [payResult, hookData] = await Promise.all([
+        fetchAdminPaymentLedger({
           status: statusFilter,
           method: methodFilter,
           refundStatus: refundFilter,
@@ -54,7 +55,8 @@ export function PaymentsPage() {
         }),
         fetchWebhookEvents(60),
       ]);
-      setRows(payData);
+      setRows(payResult.rows || []);
+      setMissingMigration(Boolean(payResult.missingPaymentsMigration));
       setWebhooks(hookData);
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to load payment records.'));
@@ -170,7 +172,7 @@ export function PaymentsPage() {
           <div className="space-y-1">
             <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
             <p className="text-[11px] text-taupe capitalize">
-              Verify: {p.verification_status}
+              Verify: {String(p.verification_status || 'unverified').replace(/_/g, ' ')}
               {p.failure_reason ? ` • ${p.failure_reason}` : ''}
             </p>
           </div>
@@ -308,6 +310,25 @@ export function PaymentsPage() {
       )}
 
       <ErrorBanner message={error} onRetry={load} />
+
+      {missingMigration && (
+        <div
+          role="status"
+          className="rounded-xl bg-charcoal border border-warning/40 p-4 text-xs sm:text-sm text-cream space-y-1.5"
+        >
+          <p className="font-semibold text-warning">
+            Phase 4 Payment Ledger Setup Pending (Showing Order Payment Summary)
+          </p>
+          <p className="text-cream/90 leading-relaxed">
+            Currently displaying order payment statuses from your live <code className="text-ivory">orders</code>{' '}
+            table. To enable full Razorpay payment logs, webhook verification, reconciliation, and refunds, run{' '}
+            <code className="text-gold-light">database_phase2_migration.sql</code>,{' '}
+            <code className="text-gold-light">database_phase3_migration.sql</code>, and{' '}
+            <code className="text-gold-light">database_phase4_migration.sql</code> in{' '}
+            <strong>Supabase Dashboard &rarr; SQL Editor</strong> in that order, then click Refresh.
+          </p>
+        </div>
+      )}
 
       {tab === 'payments' ? (
         <DataTable

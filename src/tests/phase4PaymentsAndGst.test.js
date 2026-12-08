@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { calculateGstDisplayBreakdown } from '../utils/pricing';
 import { buildEstimatedCheckoutPreview } from '../services/checkoutService';
 import { buildPrintableInvoiceDocument } from '../services/invoiceService';
+import { fetchAdminPaymentLedger } from '../services/paymentService';
+import { requireSupabase } from '../services/supabaseClient';
 import { buildAppUrl } from '../utils/appUrl';
 
 vi.mock('../services/supabaseClient', () => ({
@@ -156,5 +158,57 @@ describe('Phase 4 printable invoice snapshot & canonical domain links', () => {
     const url = buildAppUrl('/login');
     expect(url.endsWith('/login')).toBe(true);
     expect(url).not.toContain('//login');
+  });
+
+  it('falls back cleanly to live orders payment summary when payments table is not migrated yet', async () => {
+    const createBuilder = (result) => {
+      const builder = {
+        select: () => builder,
+        order: () => builder,
+        limit: () => builder,
+        eq: () => builder,
+        gte: () => builder,
+        lte: () => builder,
+        then: (resolve) => resolve(result),
+      };
+      return builder;
+    };
+
+    requireSupabase.mockReturnValueOnce({
+      from: (table) => {
+        if (table === 'payments') {
+          return createBuilder({
+            data: null,
+            error: { code: 'PGRST205', message: 'Could not find the table public.payments in the schema cache' },
+          });
+        }
+        return createBuilder({
+          data: [
+            {
+              id: 'ord-101',
+              order_number: 'BB-20261208-0001',
+              order_status: 'placed',
+              payment_status: 'cod_pending',
+              payment_method: 'cod',
+              fulfilment_type: 'delivery',
+              customer_name_snapshot: 'Aarav',
+              customer_email_snapshot: 'aarav@example.com',
+              customer_phone_snapshot: '9999999999',
+              total_amount: 650,
+              created_at: '2026-12-08T10:00:00Z',
+            },
+          ],
+          error: null,
+        });
+      },
+    });
+
+    const ledger = await fetchAdminPaymentLedger();
+    expect(ledger.missingPaymentsMigration).toBe(true);
+    expect(ledger.rows).toHaveLength(1);
+    expect(ledger.rows[0].isOrderFallback).toBe(true);
+    expect(ledger.rows[0].provider).toBe('cod');
+    expect(ledger.rows[0].status).toBe('cod_pending');
+    expect(ledger.rows[0].order.order_number).toBe('BB-20261208-0001');
   });
 });

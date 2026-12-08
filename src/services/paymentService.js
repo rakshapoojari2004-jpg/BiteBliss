@@ -98,7 +98,7 @@ export async function fetchOrderPayments(orderId) {
   return data || [];
 }
 
-export async function fetchAdminPayments({
+export async function fetchAdminPaymentLedger({
   status = '',
   method = '',
   refundStatus = '',
@@ -126,9 +126,61 @@ export async function fetchAdminPayments({
   const { data, error } = await query;
   if (error) {
     if (isMissingDatabaseObjectError(error)) {
-      const wrapped = new Error('Payments table is not initialized yet. Execute database_phase4_migration.sql in Supabase SQL Editor.');
-      wrapped.isMissingMigration = true;
-      throw wrapped;
+      let orderQuery = client
+        .from('orders')
+        .select(
+          'id, order_number, order_status, payment_status, payment_method, fulfilment_type, customer_name_snapshot, customer_email_snapshot, customer_phone_snapshot, total_amount, created_at'
+        )
+        .order('created_at', { ascending: false })
+        .limit(200);
+
+      if (status) orderQuery = orderQuery.eq('payment_status', status);
+      if (method) orderQuery = orderQuery.eq('payment_method', method);
+      if (fromDate) orderQuery = orderQuery.gte('created_at', `${fromDate}T00:00:00Z`);
+      if (toDate) orderQuery = orderQuery.lte('created_at', `${toDate}T23:59:59Z`);
+
+      const { data: orderRows, error: orderErr } = await orderQuery;
+      if (orderErr) throw orderErr;
+
+      let mapped = (orderRows || []).map((o) => ({
+        id: `order-fallback-${o.id}`,
+        order_id: o.id,
+        provider: o.payment_method || 'cod',
+        method: o.payment_method || 'cod',
+        razorpay_order_id: null,
+        razorpay_payment_id: null,
+        amount: o.total_amount,
+        refunded_amount: 0,
+        refund_status: o.payment_status === 'refunded' ? 'full' : 'none',
+        status: o.payment_status || 'pending',
+        verification_status: 'order_record_only',
+        failure_reason: null,
+        created_at: o.created_at,
+        isOrderFallback: true,
+        order: {
+          id: o.id,
+          order_number: o.order_number,
+          order_status: o.order_status,
+          payment_status: o.payment_status,
+          fulfilment_type: o.fulfilment_type,
+          customer_name_snapshot: o.customer_name_snapshot,
+          customer_email_snapshot: o.customer_email_snapshot,
+          customer_phone_snapshot: o.customer_phone_snapshot,
+          total_amount: o.total_amount,
+        },
+      }));
+
+      if (refundStatus) {
+        mapped = mapped.filter((p) => p.refund_status === refundStatus);
+      }
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        mapped = mapped.filter((p) => {
+          const hay = `${p.order?.order_number || ''} ${p.order?.customer_name_snapshot || ''} ${p.order?.customer_email_snapshot || ''}`.toLowerCase();
+          return hay.includes(q);
+        });
+      }
+      return { rows: mapped, missingPaymentsMigration: true };
     }
     throw error;
   }
@@ -141,6 +193,11 @@ export async function fetchAdminPayments({
       return hay.includes(q);
     });
   }
+  return { rows, missingPaymentsMigration: false };
+}
+
+export async function fetchAdminPayments(filters = {}) {
+  const { rows } = await fetchAdminPaymentLedger(filters);
   return rows;
 }
 
