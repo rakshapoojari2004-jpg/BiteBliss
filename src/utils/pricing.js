@@ -115,6 +115,30 @@ export function getProductAvailability(product, variant = null) {
   return { available: true, status: 'in_stock', label: 'In Stock', maxQuantity: availableQty };
 }
 
+export function getInventoryStockStatus(inv) {
+  if (!inv) {
+    return { tone: 'neutral', code: 'untracked', label: 'Untracked (Available)', availableQty: null };
+  }
+  const stockQty = Number(inv.stock_quantity || 0);
+  const reservedQty = Number(inv.reserved_quantity || 0);
+  const availableQty = Number(inv.available_quantity ?? Math.max(stockQty - reservedQty, 0));
+  const threshold = Number(inv.low_stock_threshold ?? 5);
+
+  if (inv.track_inventory === false) {
+    return { tone: 'neutral', code: 'untracked', label: 'Untracked', availableQty };
+  }
+  if (availableQty <= 0) {
+    if (inv.allow_backorder) {
+      return { tone: 'warning', code: 'backorder', label: 'Made to Order (0 Stock)', availableQty: 0 };
+    }
+    return { tone: 'danger', code: 'out_of_stock', label: 'Out of Stock', availableQty: 0 };
+  }
+  if (availableQty <= threshold) {
+    return { tone: 'warning', code: 'low_stock', label: `Low Stock (${availableQty} left)`, availableQty };
+  }
+  return { tone: 'success', code: 'in_stock', label: 'In Stock', availableQty };
+}
+
 export function getPrimaryImage(product) {
   const imgs = [...(product?.product_images || [])].sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
   return imgs.find((i) => i.is_primary) || imgs[0] || null;

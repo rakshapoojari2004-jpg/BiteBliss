@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateGstDisplayBreakdown,
   computeVariantAndProductPricing,
+  getInventoryStockStatus,
   getProductAvailability,
   getProductRatingSummary,
 } from '../utils/pricing';
@@ -115,5 +116,32 @@ describe('getProductRatingSummary', () => {
       ],
     });
     expect(res).toEqual({ count: 2, average: 4.5 });
+  });
+});
+
+describe('getInventoryStockStatus', () => {
+  it('classifies untracked, in stock, low stock, out of stock, and backorder accurately', () => {
+    expect(getInventoryStockStatus(null).code).toBe('untracked');
+    expect(getInventoryStockStatus({ track_inventory: false, stock_quantity: 0 }).code).toBe('untracked');
+    expect(getInventoryStockStatus({ track_inventory: true, stock_quantity: 12, reserved_quantity: 2, low_stock_threshold: 5 })).toMatchObject({
+      code: 'in_stock',
+      tone: 'success',
+      availableQty: 10,
+    });
+    expect(getInventoryStockStatus({ track_inventory: true, stock_quantity: 5, reserved_quantity: 2, low_stock_threshold: 5 })).toMatchObject({
+      code: 'low_stock',
+      tone: 'warning',
+      availableQty: 3,
+    });
+    expect(getInventoryStockStatus({ track_inventory: true, stock_quantity: 2, reserved_quantity: 2, low_stock_threshold: 5, allow_backorder: false })).toMatchObject({
+      code: 'out_of_stock',
+      tone: 'danger',
+      availableQty: 0,
+    });
+    expect(getInventoryStockStatus({ track_inventory: true, stock_quantity: 0, reserved_quantity: 0, allow_backorder: true })).toMatchObject({
+      code: 'backorder',
+      tone: 'warning',
+      availableQty: 0,
+    });
   });
 });

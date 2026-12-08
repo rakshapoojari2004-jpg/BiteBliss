@@ -32,12 +32,13 @@ export async function createInventoryItem(payload) {
 
   const initialQty = Number(payload.stock_quantity || 0);
   if (initialQty > 0) {
-    await adjustInventoryStock({
+    const adjusted = await adjustInventoryStock({
       inventoryItemId: data.id,
       quantityDelta: initialQty,
       movementType: 'initial',
       reason: 'Initial inventory record setup',
     });
+    return adjusted || data;
   }
   return data;
 }

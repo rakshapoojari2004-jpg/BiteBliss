@@ -7,6 +7,7 @@ import { Button, ErrorBanner, Modal, StatusBadge } from '../../components/common
 import { DataTable } from '../../components/tables/DataTable';
 import { FormField, Input, Select, Textarea } from '../../components/forms/FormControls';
 import { formatDateTime, getErrorMessage } from '../../utils/formatters';
+import { getInventoryStockStatus } from '../../utils/pricing';
 
 export function StaffInventoryPage() {
   const { hasPermission } = useAuth();
@@ -79,10 +80,11 @@ export function StaffInventoryPage() {
   const filtered = items.filter((i) => {
     const text = `${i.product?.name || ''} ${i.product?.sku || ''} ${i.variant?.variant_name || ''}`.toLowerCase();
     const matchesSearch = text.includes(search.trim().toLowerCase());
+    const st = getInventoryStockStatus(i);
     const matchesFilter =
       filterMode === 'all' ||
-      (filterMode === 'low' && i.available_quantity > 0 && i.available_quantity <= i.low_stock_threshold) ||
-      (filterMode === 'out' && i.available_quantity <= 0);
+      (filterMode === 'low' && st.code === 'low_stock') ||
+      (filterMode === 'out' && st.code === 'out_of_stock');
     return matchesSearch && matchesFilter;
   });
 
@@ -98,15 +100,18 @@ export function StaffInventoryPage() {
       ),
     },
     { key: 'stock_quantity', label: 'On Hand', cellClass: 'tabular-nums' },
-    { key: 'available_quantity', label: 'Available', cellClass: 'tabular-nums font-semibold text-gold-light' },
+    {
+      key: 'available_quantity',
+      label: 'Available',
+      cellClass: 'tabular-nums font-semibold text-gold-light',
+      render: (i) => getInventoryStockStatus(i).availableQty ?? 0,
+    },
     {
       key: 'status',
       label: 'State',
       render: (i) => {
-        if (!i.track_inventory) return <StatusBadge tone="neutral">Untracked</StatusBadge>;
-        if (i.available_quantity <= 0) return <StatusBadge tone="danger">Out of Stock</StatusBadge>;
-        if (i.available_quantity <= i.low_stock_threshold) return <StatusBadge tone="warning">Low Stock</StatusBadge>;
-        return <StatusBadge tone="success">In Stock</StatusBadge>;
+        const st = getInventoryStockStatus(i);
+        return <StatusBadge tone={st.tone}>{st.label}</StatusBadge>;
       },
     },
     {

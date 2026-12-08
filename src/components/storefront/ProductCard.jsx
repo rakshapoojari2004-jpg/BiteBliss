@@ -28,7 +28,11 @@ export function ProductCard({ product }) {
 
   const symbol = settings?.currency_symbol || '₹';
   const activeVariants = (product.product_variants || []).filter((v) => v.is_active !== false);
-  const defaultVariant = activeVariants.find((v) => v.is_available !== false) || activeVariants[0] || null;
+  const defaultVariant =
+    activeVariants.find((v) => v.is_available !== false && getProductAvailability(product, v).available) ||
+    activeVariants.find((v) => v.is_available !== false) ||
+    activeVariants[0] ||
+    null;
   const pricing = computeVariantAndProductPricing(product, defaultVariant, 0);
   const availability = getProductAvailability(product, defaultVariant);
   const primaryImg = getPrimaryImage(product);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Award,
@@ -7,15 +7,19 @@ import {
   Check,
   Copy,
   Gift,
+  Heart,
   Quote,
+  ShoppingBag,
   Sparkles,
   Star,
   Truck,
 } from 'lucide-react';
 import emblemImg from '../../assets/emblem.png';
 import { useAuth } from '../../context/AuthContext';
+import { useCart } from '../../context/CartContext';
 import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
+import { useWishlist } from '../../context/WishlistContext';
 import {
   fetchProductReviews,
   fetchPublicBanners,
@@ -26,12 +30,16 @@ import {
 import { ErrorBanner } from '../../components/common/UI';
 import { ProductCard } from '../../components/storefront/ProductCard';
 import { formatCurrency, formatDate, getErrorMessage } from '../../utils/formatters';
-import { computeVariantAndProductPricing, getPrimaryImage } from '../../utils/pricing';
+import { computeVariantAndProductPricing, getPrimaryImage, getProductAvailability } from '../../utils/pricing';
 
 export function HomePage() {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
+  const { addItem } = useCart();
+  const { isWishlisted, toggleWishlist } = useWishlist();
   const { settings, topCategories } = useStore();
   const toast = useToast();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const [products, setProducts] = useState([]);
   const [banners, setBanners] = useState([]);
@@ -78,9 +86,59 @@ export function HomePage() {
   const bestsellerProducts = products.filter((p) => p.is_bestseller);
   const specialHighlight = featuredProducts[0] || products[0] || null;
   const specialImg = specialHighlight ? getPrimaryImage(specialHighlight) : null;
-  const specialPricing = specialHighlight ? computeVariantAndProductPricing(specialHighlight) : null;
+  const specialVariants = (specialHighlight?.product_variants || []).filter((v) => v.is_active !== false);
+  const specialDefaultVariant =
+    specialVariants.find((v) => v.is_available !== false && getProductAvailability(specialHighlight, v).available) ||
+    specialVariants.find((v) => v.is_available !== false) ||
+    specialVariants[0] ||
+    null;
+  const specialPricing = specialHighlight ? computeVariantAndProductPricing(specialHighlight, specialDefaultVariant) : null;
+  const specialAvailability = specialHighlight ? getProductAvailability(specialHighlight, specialDefaultVariant) : null;
+  const specialRequiresOptions =
+    specialVariants.length > 1 || Boolean(specialHighlight?.is_customizable || specialHighlight?.supports_photo_cake);
+  const specialWishlisted = specialHighlight ? isWishlisted(specialHighlight.id) : false;
 
   const heroImageUrl = heroBanner?.image_url || specialImg?.image_url || promoBanners[0]?.image_url || null;
+
+  const handleSpotlightLike = async () => {
+    if (!specialHighlight) return;
+    if (!isAuthenticated) {
+      toast.info('Please sign in to like or save products.');
+      navigate('/login', { state: { from: location } });
+      return;
+    }
+    try {
+      const added = await toggleWishlist(specialHighlight.id);
+      toast.success(added ? `Saved "${specialHighlight.name}" to wishlist.` : `Removed "${specialHighlight.name}" from wishlist.`);
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Unable to update wishlist.'));
+    }
+  };
+
+  const handleSpotlightAdd = async () => {
+    if (!specialHighlight || !specialAvailability?.available) return;
+    if (specialRequiresOptions) {
+      navigate(`/product/${specialHighlight.slug}`);
+      return;
+    }
+    if (!isAuthenticated) {
+      toast.info('Please sign in to add items to your bag.');
+      navigate('/login', { state: { from: location } });
+      return;
+    }
+    try {
+      await addItem({
+        product: specialHighlight,
+        variant: specialDefaultVariant,
+        customizations: [],
+        quantity: 1,
+        openDrawer: true,
+      });
+      toast.success(`Added "${specialHighlight.name}" to your bag.`);
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Could not add item to bag.'));
+    }
+  };
 
   const handleCopyCoupon = async (code) => {
     try {
@@ -164,25 +222,61 @@ export function HomePage() {
               {specialHighlight ? (
                 <div className="flex flex-col h-full justify-between gap-5">
                   <div>
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-gold font-semibold mb-3">
-                      {specialHighlight.is_featured ? 'Featured Creation' : 'Atelier Highlight'}
-                    </p>
-                    <Link
-                      to={`/product/${specialHighlight.slug}`}
-                      className="block aspect-[4/3] rounded-xl overflow-hidden bg-charcoal border border-gold-border/60 mb-4"
-                    >
-                      {specialImg?.image_url ? (
-                        <img
-                          src={specialImg.image_url}
-                          alt={specialImg.alt_text || specialHighlight.name}
-                          className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-taupe">
-                          <CakeSlice className="w-10 h-10 text-gold-antique" />
-                        </div>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <span className="text-[11px] uppercase tracking-[0.2em] text-gold font-semibold">
+                        {specialHighlight.is_bestseller
+                          ? 'Bestseller'
+                          : specialHighlight.is_featured
+                          ? 'Signature'
+                          : 'Atelier Highlight'}
+                      </span>
+                      {specialAvailability && (
+                        <span
+                          className={`text-xs font-medium ${
+                            specialAvailability.status === 'out_of_stock' || specialAvailability.status === 'unavailable'
+                              ? 'text-danger'
+                              : specialAvailability.status === 'low_stock'
+                              ? 'text-warning'
+                              : 'text-success'
+                          }`}
+                        >
+                          {specialAvailability.label}
+                        </span>
                       )}
-                    </Link>
+                    </div>
+                    <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-charcoal border border-gold-border/60 mb-4">
+                      <Link to={`/product/${specialHighlight.slug}`} className="block w-full h-full">
+                        {specialImg?.image_url ? (
+                          <img
+                            src={specialImg.image_url}
+                            alt={specialImg.alt_text || specialHighlight.name}
+                            className="w-full h-full object-cover hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-taupe">
+                            <CakeSlice className="w-10 h-10 text-gold-antique" />
+                          </div>
+                        )}
+                      </Link>
+                      {specialPricing?.hasDiscount && specialPricing.discountPercent > 0 && (
+                        <span className="absolute bottom-3 left-3 px-2.5 py-0.5 rounded bg-gold text-midnight text-[11px] font-semibold tabular-nums">
+                          {specialPricing.discountPercent}% OFF
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleSpotlightLike}
+                        aria-pressed={specialWishlisted}
+                        aria-label={specialWishlisted ? `Remove ${specialHighlight.name} from wishlist` : `Save ${specialHighlight.name} to wishlist`}
+                        className={`absolute top-3 right-3 w-10 h-10 rounded-full flex items-center justify-center border backdrop-blur-sm transition-colors ${
+                          specialWishlisted
+                            ? 'bg-gold text-midnight border-gold'
+                            : 'bg-midnight/80 text-ivory border-gold-border hover:border-gold hover:text-gold-light'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${specialWishlisted ? 'fill-current' : ''}`} />
+                      </button>
+                    </div>
                     <h2 className="font-serif text-2xl sm:text-3xl font-semibold text-ivory">
                       {specialHighlight.name}
                     </h2>
@@ -206,12 +300,23 @@ export function HomePage() {
                         )}
                       </div>
                     )}
-                    <Link
-                      to={`/product/${specialHighlight.slug}`}
-                      className="w-full inline-flex items-center justify-center gap-2 h-11 rounded-[5px] border border-gold text-gold-light text-sm font-medium hover:bg-gold hover:text-midnight transition-colors"
-                    >
-                      View This Creation <ArrowRight className="w-4 h-4" />
-                    </Link>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <Link
+                        to={`/product/${specialHighlight.slug}`}
+                        className="inline-flex items-center justify-center h-11 px-3 rounded-[5px] border border-gold-border bg-charcoal text-xs font-medium text-ivory hover:border-gold hover:text-gold-light transition-colors"
+                      >
+                        View Details
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={handleSpotlightAdd}
+                        disabled={!specialAvailability?.available}
+                        className="inline-flex items-center justify-center gap-1.5 h-11 px-3 rounded-[5px] bg-gold text-midnight text-xs font-semibold hover:bg-gold-light disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5" aria-hidden="true" />
+                        {!specialAvailability?.available ? 'Sold Out' : specialRequiresOptions ? 'Select Options' : 'Add to Bag'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -304,13 +409,13 @@ export function HomePage() {
         )}
       </section>
 
-      {/* FEATURED PRODUCTS */}
+      {/* FEATURED / PATISSERIE MENU */}
       <section className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-10 sm:py-14 border-t border-gold-border/40">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
           <div>
             <p className="text-[11px] uppercase tracking-[0.2em] text-gold font-semibold">Signature Creations</p>
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold text-ivory mt-1">
-              {featuredProducts.length > 0 ? 'Featured Desserts' : 'Patisserie Selection'}
+              Patisserie Menu
             </h2>
           </div>
           <Link to="/shop" className="inline-flex items-center gap-1.5 text-sm text-gold-light hover:text-gold">
@@ -324,7 +429,7 @@ export function HomePage() {
               <div key={i} className="h-[420px] rounded-xl bg-charcoal border border-gold-border/50 animate-pulse" />
             ))}
           </div>
-        ) : (featuredProducts.length > 0 ? featuredProducts : products).length === 0 ? (
+        ) : products.length === 0 ? (
           <div className="rounded-xl bg-charcoal border border-dashed border-gold-border p-10 text-center space-y-2">
             <CakeSlice className="w-9 h-9 text-gold-antique mx-auto" aria-hidden="true" />
             <h3 className="font-serif text-2xl text-ivory">No active desserts published yet</h3>
@@ -334,7 +439,7 @@ export function HomePage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {(featuredProducts.length > 0 ? featuredProducts : products).slice(0, 8).map((product) => (
+            {[...featuredProducts, ...products.filter((p) => !p.is_featured)].slice(0, 12).map((product) => (
               <ProductCard key={product.id} product={product} />
             ))}
           </div>

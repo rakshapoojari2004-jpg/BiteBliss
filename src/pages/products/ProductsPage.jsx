@@ -8,6 +8,7 @@ import { Button, ErrorBanner, StatusBadge } from '../../components/common/UI';
 import { DataTable } from '../../components/tables/DataTable';
 import { Input, Select } from '../../components/forms/FormControls';
 import { formatCurrency, getErrorMessage } from '../../utils/formatters';
+import { getProductAvailability } from '../../utils/pricing';
 
 export function ProductsPage() {
   const { hasPermission } = useAuth();
@@ -126,6 +127,35 @@ export function ProductsPage() {
           {p.supports_eggless && <StatusBadge tone="success">Eggless</StatusBadge>}
         </div>
       ),
+    },
+    {
+      key: 'stock',
+      label: 'Stock Status',
+      render: (p) => {
+        const invList = p.inventory_items || [];
+        const tracked = invList.filter((i) => i.track_inventory !== false);
+        const totalAvail = tracked.reduce((sum, i) => sum + Number(i.available_quantity ?? Math.max((i.stock_quantity || 0) - (i.reserved_quantity || 0), 0)), 0);
+        const avail = getProductAvailability({ ...p, is_active: true });
+        if (invList.length === 0) {
+          return <StatusBadge tone="neutral">Untracked (Available)</StatusBadge>;
+        }
+        const tone =
+          avail.status === 'out_of_stock'
+            ? 'danger'
+            : avail.status === 'low_stock' || avail.status === 'backorder'
+            ? 'warning'
+            : tracked.length === 0
+            ? 'neutral'
+            : 'success';
+        return (
+          <div className="space-y-0.5">
+            <StatusBadge tone={tone}>{avail.label}</StatusBadge>
+            {tracked.length > 0 && (
+              <p className="text-[11px] text-taupe tabular-nums">{totalAvail} available</p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'is_active',
