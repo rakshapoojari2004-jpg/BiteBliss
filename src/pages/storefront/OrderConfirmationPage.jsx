@@ -73,6 +73,12 @@ export function OrderConfirmationPage() {
               <code className="text-xs text-gold-light">{result.payment_reference}</code>
             </div>
           )}
+          {result.invoice_number && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-taupe">Invoice / Receipt Number</span>
+              <code className="text-xs text-ivory">{result.invoice_number}</code>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-gold-border/50">
             <span className="text-cream font-medium">Order Total</span>
             <span className="text-lg font-semibold text-gold-light tabular-nums">

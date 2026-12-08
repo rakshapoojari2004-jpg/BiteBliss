@@ -174,16 +174,11 @@ export function Footer() {
 
           {/* Customer Care & Policies */}
           <div className="lg:col-span-3 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-gold-light">Customer Care</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-gold-light">Customer Care &amp; Policies</h3>
             <ul className="space-y-2 text-sm">
               <li>
                 <Link to="/track-order" className="hover:text-gold-light transition-colors">
                   Track Your Order
-                </Link>
-              </li>
-              <li>
-                <Link to="/delivery-info" className="hover:text-gold-light transition-colors">
-                  Delivery &amp; Pickup Information
                 </Link>
               </li>
               <li>
@@ -192,8 +187,13 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link to="/privacy-policy" className="hover:text-gold-light transition-colors">
-                  Privacy Policy
+                <Link to="/shipping-policy" className="hover:text-gold-light transition-colors">
+                  Shipping &amp; Delivery Policy
+                </Link>
+              </li>
+              <li>
+                <Link to="/refund-policy" className="hover:text-gold-light transition-colors">
+                  Refund &amp; Cancellation Policy
                 </Link>
               </li>
               <li>
@@ -202,8 +202,13 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link to="/refund-policy" className="hover:text-gold-light transition-colors">
-                  Refund &amp; Cancellation Policy
+                <Link to="/privacy-policy" className="hover:text-gold-light transition-colors">
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <Link to="/contact-us" className="hover:text-gold-light transition-colors">
+                  Contact Us
                 </Link>
               </li>
             </ul>

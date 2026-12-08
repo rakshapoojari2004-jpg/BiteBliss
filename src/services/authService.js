@@ -1,4 +1,5 @@
 import { requireSupabase } from './supabaseClient';
+import { buildAppUrl } from '../utils/appUrl';
 
 export async function signInWithEmail({ email, password }) {
   const client = requireSupabase();
@@ -13,7 +14,7 @@ export async function signUpWithEmail({ email, password, fullName, phone = '' })
     email,
     password,
     options: {
-      emailRedirectTo: `${window.location.origin}/login`,
+      emailRedirectTo: buildAppUrl('/login'),
       data: {
         full_name: fullName,
         phone: phone || null,
@@ -33,7 +34,7 @@ export async function signOutAdmin() {
 
 export async function requestPasswordReset(email, redirectPath = '/login') {
   const client = requireSupabase();
-  const redirectTo = `${window.location.origin}${redirectPath}`;
+  const redirectTo = buildAppUrl(redirectPath);
   const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo });
   if (error) throw error;
 }
@@ -43,7 +44,7 @@ export async function resendSignupConfirmation(email) {
   const { error } = await client.auth.resend({
     type: 'signup',
     email,
-    options: { emailRedirectTo: `${window.location.origin}/login` },
+    options: { emailRedirectTo: buildAppUrl('/login') },
   });
   if (error) throw error;
 }

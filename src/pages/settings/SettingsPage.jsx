@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { fetchBusinessSettings, updateBusinessSettings } from '../../services/operationsService';
+import { fetchBusinessSettings, fetchTaxConfigurations, updateBusinessSettings } from '../../services/operationsService';
 import { deleteBucketImage, uploadBucketImage } from '../../services/storageService';
 import { Button, Card, ErrorBanner, LoadingState } from '../../components/common/UI';
 import { FormField, ImageUploadButton, Input, Select, Textarea, Toggle } from '../../components/forms/FormControls';
@@ -14,17 +14,27 @@ export function SettingsPage() {
 
   const [settingsId, setSettingsId] = useState(null);
   const [form, setForm] = useState(null);
+  const [taxConfigs, setTaxConfigs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
 
+  const webhookEndpointUrl = import.meta.env.VITE_SUPABASE_URL
+    ? `${String(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '')}/functions/v1/razorpay-webhook`
+    : 'Configure VITE_SUPABASE_URL to generate webhook URL';
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchBusinessSettings();
+      const [data, taxes] = await Promise.all([
+        fetchBusinessSettings(),
+        fetchTaxConfigurations().catch(() => []),
+      ]);
+      setTaxConfigs(taxes);
       setSettingsId(data.id);
+      const rzpMethods = data.razorpay_methods_json || { upi: true, card: true, netbanking: true, wallet: false };
       setForm({
         store_name: data.store_name || 'Bite & Bliss',
         brand_tagline: data.brand_tagline || '',
@@ -36,6 +46,7 @@ export function SettingsPage() {
         business_address: data.business_address || '',
         city: data.city || '',
         state: data.state || '',
+        registered_state: data.registered_state || data.state || '',
         postal_code: data.postal_code || '',
         country: data.country || 'India',
         currency_code: data.currency_code || 'INR',
@@ -51,11 +62,31 @@ export function SettingsPage() {
         gstin: data.gstin || '',
         legal_business_name: data.legal_business_name || '',
         fssai_number: data.fssai_number || '',
+        delivery_enabled: data.delivery_enabled !== false,
+        default_delivery_charge: data.default_delivery_charge ?? 0,
+        free_delivery_threshold: data.free_delivery_threshold ?? '',
+        shipping_taxable: Boolean(data.shipping_taxable),
+        shipping_tax_configuration_id: data.shipping_tax_configuration_id || '',
         pickup_enabled: Boolean(data.pickup_enabled),
         pickup_address: data.pickup_address || '',
         pickup_instructions: data.pickup_instructions || '',
         default_cutoff_hours: data.default_cutoff_hours ?? 2,
         coupons_stackable: Boolean(data.coupons_stackable),
+        cod_enabled: data.cod_enabled !== false,
+        razorpay_enabled: Boolean(data.razorpay_enabled),
+        razorpay_mode: data.razorpay_mode || 'test',
+        razorpay_key_id: data.razorpay_key_id || '',
+        rzp_upi: rzpMethods.upi !== false,
+        rzp_card: rzpMethods.card !== false,
+        rzp_netbanking: rzpMethods.netbanking !== false,
+        rzp_wallet: Boolean(rzpMethods.wallet),
+        invoice_enabled: data.invoice_enabled !== false,
+        invoice_prefix: data.invoice_prefix || 'BB-INV',
+        invoice_auto_generate_on_paid: data.invoice_auto_generate_on_paid !== false,
+        invoice_terms: data.invoice_terms || '',
+        email_notifications_enabled: Boolean(data.email_notifications_enabled),
+        email_sender_name: data.email_sender_name || '',
+        email_sender_address: data.email_sender_address || '',
       });
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to load business settings.'));
@@ -96,7 +127,7 @@ export function SettingsPage() {
     }
     setSaving(true);
     try {
-      await updateBusinessSettings(settingsId, {
+      const saved = await updateBusinessSettings(settingsId, {
         store_name: form.store_name.trim(),
         brand_tagline: form.brand_tagline.trim() || null,
         brand_description: form.brand_description.trim() || null,
@@ -107,6 +138,7 @@ export function SettingsPage() {
         business_address: form.business_address.trim() || null,
         city: form.city.trim() || null,
         state: form.state.trim() || null,
+        registered_state: form.registered_state.trim() || null,
         postal_code: form.postal_code.trim() || null,
         country: form.country.trim() || 'India',
         currency_code: form.currency_code.trim() || 'INR',
@@ -124,13 +156,40 @@ export function SettingsPage() {
         gstin: form.is_gst_registered ? form.gstin.trim().toUpperCase() : null,
         legal_business_name: form.legal_business_name.trim() || null,
         fssai_number: form.fssai_number.trim() || null,
+        delivery_enabled: Boolean(form.delivery_enabled),
+        default_delivery_charge: Math.max(0, Number(form.default_delivery_charge || 0)),
+        free_delivery_threshold:
+          form.free_delivery_threshold !== '' ? Math.max(0, Number(form.free_delivery_threshold)) : null,
+        shipping_taxable: Boolean(form.shipping_taxable),
+        shipping_tax_configuration_id: form.shipping_tax_configuration_id || null,
         pickup_enabled: Boolean(form.pickup_enabled),
         pickup_address: form.pickup_address.trim() || null,
         pickup_instructions: form.pickup_instructions.trim() || null,
         default_cutoff_hours: Number(form.default_cutoff_hours || 0),
         coupons_stackable: Boolean(form.coupons_stackable),
+        cod_enabled: Boolean(form.cod_enabled),
+        razorpay_enabled: Boolean(form.razorpay_enabled),
+        razorpay_mode: form.razorpay_mode || 'test',
+        razorpay_key_id: form.razorpay_key_id.trim() || null,
+        razorpay_methods_json: {
+          upi: Boolean(form.rzp_upi),
+          card: Boolean(form.rzp_card),
+          netbanking: Boolean(form.rzp_netbanking),
+          wallet: Boolean(form.rzp_wallet),
+        },
+        invoice_enabled: Boolean(form.invoice_enabled),
+        invoice_prefix: form.invoice_prefix.trim().toUpperCase() || 'BB-INV',
+        invoice_auto_generate_on_paid: Boolean(form.invoice_auto_generate_on_paid),
+        invoice_terms: form.invoice_terms.trim() || null,
+        email_notifications_enabled: Boolean(form.email_notifications_enabled),
+        email_sender_name: form.email_sender_name.trim() || null,
+        email_sender_address: form.email_sender_address.trim() || null,
       });
-      toast.success('Business and brand settings saved.');
+      toast.success(
+        saved?.phase4Pending
+          ? 'Core business settings saved. Run database_phase4_migration.sql in Supabase to save Phase 4 payment/invoice/shipping fields.'
+          : 'Business, payment, shipping, and invoice settings saved.'
+      );
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
@@ -219,12 +278,15 @@ export function SettingsPage() {
             onChange={(v) => setForm((f) => ({ ...f, is_gst_registered: v }))}
             disabled={!canManage}
           />
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <FormField label="Legal Business Name" htmlFor="st-legal">
               <Input id="st-legal" value={form.legal_business_name} onChange={(e) => setForm((f) => ({ ...f, legal_business_name: e.target.value }))} disabled={!canManage} />
             </FormField>
             <FormField label="GSTIN (Only if registered)" htmlFor="st-gstin">
               <Input id="st-gstin" value={form.gstin} onChange={(e) => setForm((f) => ({ ...f, gstin: e.target.value.toUpperCase() }))} disabled={!canManage || !form.is_gst_registered} />
+            </FormField>
+            <FormField label="Registered State (Place of Supply)" htmlFor="st-reg-state">
+              <Input id="st-reg-state" value={form.registered_state} onChange={(e) => setForm((f) => ({ ...f, registered_state: e.target.value }))} disabled={!canManage} placeholder="e.g., Karnataka" />
             </FormField>
             <FormField label="FSSAI Licence Number" htmlFor="st-fssai">
               <Input id="st-fssai" value={form.fssai_number} onChange={(e) => setForm((f) => ({ ...f, fssai_number: e.target.value }))} disabled={!canManage} />
@@ -233,15 +295,100 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      <Card title="Customer Pickup, Cut-Off & SEO">
+      <Card title="Razorpay & Payment Gateway Settings" subtitle="API secrets live in Supabase Edge Function Secrets — never exposed to the browser">
         <div className="space-y-4">
-          <Toggle
-            id="st-pickup"
-            label="Enable Customer Pickup"
-            checked={form.pickup_enabled}
-            onChange={(v) => setForm((f) => ({ ...f, pickup_enabled: v }))}
-            disabled={!canManage}
-          />
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Toggle
+              id="st-cod"
+              label="Enable Cash on Delivery (COD)"
+              description="Tracks COD orders separately from online Razorpay transactions."
+              checked={form.cod_enabled}
+              onChange={(v) => setForm((f) => ({ ...f, cod_enabled: v }))}
+              disabled={!canManage}
+            />
+            <Toggle
+              id="st-rzp-en"
+              label="Enable Live Razorpay Gateway"
+              description="When disabled, storefront runs in safe Demo Payment mode."
+              checked={form.razorpay_enabled}
+              onChange={(v) => setForm((f) => ({ ...f, razorpay_enabled: v }))}
+              disabled={!canManage}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <FormField label="Razorpay Environment" htmlFor="st-rzp-mode">
+              <Select id="st-rzp-mode" value={form.razorpay_mode} onChange={(e) => setForm((f) => ({ ...f, razorpay_mode: e.target.value }))} disabled={!canManage}>
+                <option value="test">Test Mode (rzp_test_*)</option>
+                <option value="live">Live Production Mode (rzp_live_*)</option>
+              </Select>
+            </FormField>
+            <FormField label="Public Key ID (Optional Display)" htmlFor="st-rzp-key">
+              <Input id="st-rzp-key" value={form.razorpay_key_id} onChange={(e) => setForm((f) => ({ ...f, razorpay_key_id: e.target.value }))} disabled={!canManage} placeholder="rzp_test_..." />
+            </FormField>
+            <FormField label="Server Secrets Status" hint="Configured via Supabase Secrets CLI / Dashboard">
+              <Input value="Key Secret & Webhook Secret (Server-Only ••••••)" disabled />
+            </FormField>
+          </div>
+
+          <div className="rounded-lg bg-midnight border border-gold-border/70 p-3.5 text-xs space-y-1.5">
+            <p className="text-gold-light font-semibold">Razorpay Webhook Endpoint URL</p>
+            <p className="font-mono text-ivory break-all">{webhookEndpointUrl}</p>
+            <p className="text-taupe">
+              Subscribe to <code className="text-cream">payment.captured</code>, <code className="text-cream">order.paid</code>,{' '}
+              <code className="text-cream">payment.failed</code>, <code className="text-cream">refund.created</code>, and{' '}
+              <code className="text-cream">refund.processed</code> in your Razorpay Dashboard.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+            <Toggle id="rzp-upi" label="UPI / GPay / PhonePe" checked={form.rzp_upi} onChange={(v) => setForm((f) => ({ ...f, rzp_upi: v }))} disabled={!canManage} />
+            <Toggle id="rzp-card" label="Debit / Credit Cards" checked={form.rzp_card} onChange={(v) => setForm((f) => ({ ...f, rzp_card: v }))} disabled={!canManage} />
+            <Toggle id="rzp-nb" label="Net Banking" checked={form.rzp_netbanking} onChange={(v) => setForm((f) => ({ ...f, rzp_netbanking: v }))} disabled={!canManage} />
+            <Toggle id="rzp-wal" label="Wallets" checked={form.rzp_wallet} onChange={(v) => setForm((f) => ({ ...f, rzp_wallet: v }))} disabled={!canManage} />
+          </div>
+        </div>
+      </Card>
+
+      <Card title="Shipping, Delivery & Pickup Configuration">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Toggle
+              id="st-deliv-en"
+              label="Enable Local Delivery"
+              checked={form.delivery_enabled}
+              onChange={(v) => setForm((f) => ({ ...f, delivery_enabled: v }))}
+              disabled={!canManage}
+            />
+            <Toggle
+              id="st-pickup"
+              label="Enable Customer Pickup"
+              checked={form.pickup_enabled}
+              onChange={(v) => setForm((f) => ({ ...f, pickup_enabled: v }))}
+              disabled={!canManage}
+            />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <FormField label="Default Delivery Charge (₹)" htmlFor="st-def-deliv" hint="Fallback when no PIN zone applies">
+              <Input id="st-def-deliv" type="number" min="0" step="0.01" value={form.default_delivery_charge} onChange={(e) => setForm((f) => ({ ...f, default_delivery_charge: e.target.value }))} disabled={!canManage} />
+            </FormField>
+            <FormField label="Free Delivery Above (₹)" htmlFor="st-free-deliv">
+              <Input id="st-free-deliv" type="number" min="0" step="0.01" value={form.free_delivery_threshold} onChange={(e) => setForm((f) => ({ ...f, free_delivery_threshold: e.target.value }))} disabled={!canManage} placeholder="Optional" />
+            </FormField>
+            <FormField label="Apply Tax to Shipping?" htmlFor="st-ship-tax">
+              <Toggle id="st-ship-tax" label="Tax Shipping Charge" checked={form.shipping_taxable} onChange={(v) => setForm((f) => ({ ...f, shipping_taxable: v }))} disabled={!canManage} />
+            </FormField>
+            <FormField label="Shipping Tax Rule" htmlFor="st-ship-tax-cfg">
+              <Select id="st-ship-tax-cfg" value={form.shipping_tax_configuration_id} onChange={(e) => setForm((f) => ({ ...f, shipping_tax_configuration_id: e.target.value }))} disabled={!canManage || !form.shipping_taxable}>
+                <option value="">None</option>
+                {taxConfigs.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <FormField label="Pickup Address" htmlFor="st-paddr">
               <Textarea id="st-paddr" rows={2} value={form.pickup_address} onChange={(e) => setForm((f) => ({ ...f, pickup_address: e.target.value }))} disabled={!canManage} />
@@ -256,7 +403,33 @@ export function SettingsPage() {
               <Input id="st-seo-title" value={form.seo_title} onChange={(e) => setForm((f) => ({ ...f, seo_title: e.target.value }))} disabled={!canManage} />
             </FormField>
           </div>
+        </div>
+      </Card>
+
+      <Card title="Invoices, Notifications & Social Channels">
+        <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <Toggle id="st-inv-en" label="Enable Invoices & Receipts" checked={form.invoice_enabled} onChange={(v) => setForm((f) => ({ ...f, invoice_enabled: v }))} disabled={!canManage} />
+            <Toggle id="st-inv-auto" label="Auto-Issue on Verified Payment" checked={form.invoice_auto_generate_on_paid} onChange={(v) => setForm((f) => ({ ...f, invoice_auto_generate_on_paid: v }))} disabled={!canManage} />
+            <FormField label="Invoice Prefix" htmlFor="st-inv-pre">
+              <Input id="st-inv-pre" value={form.invoice_prefix} onChange={(e) => setForm((f) => ({ ...f, invoice_prefix: e.target.value.toUpperCase() }))} disabled={!canManage} placeholder="BB-INV" />
+            </FormField>
+          </div>
+          <FormField label="Invoice Footer / Terms" htmlFor="st-inv-terms">
+            <Textarea id="st-inv-terms" rows={2} value={form.invoice_terms} onChange={(e) => setForm((f) => ({ ...f, invoice_terms: e.target.value }))} disabled={!canManage} placeholder="Optional receipt / tax note preserved on newly issued invoices." />
+          </FormField>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-gold-border/50">
+            <Toggle id="st-email-en" label="Enable Order Confirmation Emails" description="Requires RESEND_API_KEY in Edge Function secrets" checked={form.email_notifications_enabled} onChange={(v) => setForm((f) => ({ ...f, email_notifications_enabled: v }))} disabled={!canManage} />
+            <FormField label="Email Sender Name" htmlFor="st-em-name">
+              <Input id="st-em-name" value={form.email_sender_name} onChange={(e) => setForm((f) => ({ ...f, email_sender_name: e.target.value }))} disabled={!canManage} placeholder="Bite & Bliss Patisserie" />
+            </FormField>
+            <FormField label="Email Sender Address" htmlFor="st-em-addr">
+              <Input id="st-em-addr" type="email" value={form.email_sender_address} onChange={(e) => setForm((f) => ({ ...f, email_sender_address: e.target.value }))} disabled={!canManage} placeholder="orders@yourdomain.com" />
+            </FormField>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-gold-border/50">
             <FormField label="Instagram URL" htmlFor="st-ig">
               <Input id="st-ig" value={form.instagram} onChange={(e) => setForm((f) => ({ ...f, instagram: e.target.value }))} disabled={!canManage} />
             </FormField>

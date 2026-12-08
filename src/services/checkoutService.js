@@ -21,6 +21,7 @@ export async function buildEstimatedCheckoutPreview({
   items = [],
   fulfilmentType = 'delivery',
   postalCode = null,
+  deliveryState = null,
   couponCode = null,
   deliveryZones = [],
   businessSettings = null,
@@ -75,7 +76,7 @@ export async function buildEstimatedCheckoutPreview({
     };
   });
 
-  // Delivery calculation from loaded deliveryZones
+  // Delivery calculation from loaded deliveryZones + businessSettings defaults
   let matchedZone = null;
   let deliveryCharge = 0;
   if (fulfilmentType === 'pickup') {
@@ -83,6 +84,8 @@ export async function buildEstimatedCheckoutPreview({
       errors.push('Customer pickup is currently unavailable.');
     }
     deliveryCharge = 0;
+  } else if (businessSettings && businessSettings.delivery_enabled === false) {
+    errors.push('Local delivery is currently disabled.');
   } else if (postalCode && String(postalCode).trim()) {
     const pin = String(postalCode).trim();
     matchedZone = (deliveryZones || []).find((z) => (z.postal_codes || []).includes(pin)) || null;
@@ -97,7 +100,19 @@ export async function buildEstimatedCheckoutPreview({
       } else {
         deliveryCharge = Number(matchedZone.delivery_charge || 0);
       }
+    } else if (businessSettings) {
+      const freeAbove = businessSettings.free_delivery_threshold;
+      deliveryCharge =
+        freeAbove != null && subtotal >= Number(freeAbove)
+          ? 0
+          : Number(businessSettings.default_delivery_charge || 0);
     }
+  } else if (businessSettings) {
+    const freeAbove = businessSettings.free_delivery_threshold;
+    deliveryCharge =
+      freeAbove != null && subtotal >= Number(freeAbove)
+        ? 0
+        : Number(businessSettings.default_delivery_charge || 0);
   }
 
   let discountAmount = 0;
@@ -155,13 +170,21 @@ export async function buildEstimatedCheckoutPreview({
   }
 
   let taxAmount = 0;
+  let exclusiveTaxAddition = 0;
   const taxBreakdownMap = new Map();
+  let supplyType = 'none';
   if (businessSettings?.is_gst_registered && subtotal > 0) {
+    const sellerState = businessSettings.registered_state || businessSettings.state || null;
     for (const line of normalizedItems) {
       const taxable = roundMoney((line.line_subtotal * Math.max(subtotal - discountAmount, 0)) / subtotal);
-      const gst = calculateGstDisplayBreakdown(taxable, line.tax_configuration, true);
+      const gst = calculateGstDisplayBreakdown(taxable, line.tax_configuration, true, {
+        sellerState,
+        buyerState: deliveryState,
+      });
       if (gst.applicable) {
+        supplyType = gst.supplyType || supplyType;
         taxAmount = roundMoney(taxAmount + gst.totalTax);
+        exclusiveTaxAddition = roundMoney(exclusiveTaxAddition + gst.exclusiveAddition);
         for (const comp of gst.components) {
           const key = `${comp.component_type}-${comp.rate_percent}`;
           const existing = taxBreakdownMap.get(key) || {
@@ -176,7 +199,7 @@ export async function buildEstimatedCheckoutPreview({
     }
   }
 
-  const totalAmount = roundMoney(Math.max(subtotal - discountAmount, 0) + deliveryCharge + taxAmount);
+  const totalAmount = roundMoney(Math.max(subtotal - discountAmount, 0) + deliveryCharge + exclusiveTaxAddition);
 
   return {
     valid: errors.length === 0,
@@ -197,6 +220,8 @@ export async function buildEstimatedCheckoutPreview({
         }
       : null,
     delivery_charge: deliveryCharge,
+    shipping_tax_amount: 0,
+    supply_type: supplyType,
     tax_applicable: Boolean(businessSettings?.is_gst_registered) && taxAmount > 0,
     tax_amount: taxAmount,
     tax_breakdown: Array.from(taxBreakdownMap.values()),
@@ -234,23 +259,36 @@ export async function previewCheckoutTotals({
   items,
   fulfilmentType = 'delivery',
   postalCode = null,
+  deliveryState = null,
   couponCode = null,
   deliveryZones = [],
   businessSettings = null,
 }) {
   const client = requireSupabase();
-  const { data, error } = await client.rpc('preview_checkout_totals', {
+  let { data, error } = await client.rpc('preview_checkout_totals', {
     p_items: buildRpcOrderItems(items),
     p_fulfilment_type: fulfilmentType,
     p_postal_code: postalCode || null,
     p_coupon_code: couponCode || null,
+    ...(deliveryState ? { p_delivery_state: deliveryState } : {}),
   });
+  if (error && deliveryState && isMissingDatabaseObjectError(error)) {
+    const fb = await client.rpc('preview_checkout_totals', {
+      p_items: buildRpcOrderItems(items),
+      p_fulfilment_type: fulfilmentType,
+      p_postal_code: postalCode || null,
+      p_coupon_code: couponCode || null,
+    });
+    data = fb.data;
+    error = fb.error;
+  }
   if (error) {
     if (isMissingDatabaseObjectError(error)) {
       return buildEstimatedCheckoutPreview({
         items,
         fulfilmentType,
         postalCode,
+        deliveryState,
         couponCode,
         deliveryZones,
         businessSettings,

@@ -7,11 +7,13 @@ import { Button, ErrorBanner, Modal, StatusBadge } from '../../components/common
 import { DataTable } from '../../components/tables/DataTable';
 import { FormField, Input, Select, Textarea, Toggle } from '../../components/forms/FormControls';
 import { getErrorMessage } from '../../utils/formatters';
+import { GST_RATE_OPTIONS } from '../../utils/pricing';
 
 const EMPTY_TAX = {
   name: '',
   description: '',
   tax_type: 'gst',
+  pricing_mode: 'exclusive',
   is_intra_state_default: true,
   effective_from: '',
   effective_to: '',
@@ -58,6 +60,7 @@ export function TaxSettingsPage() {
       name: t.name || '',
       description: t.description || '',
       tax_type: t.tax_type || 'gst',
+      pricing_mode: t.pricing_mode || 'exclusive',
       is_intra_state_default: Boolean(t.is_intra_state_default),
       effective_from: t.effective_from || '',
       effective_to: t.effective_to || '',
@@ -92,6 +95,8 @@ export function TaxSettingsPage() {
           name: form.name.trim(),
           description: form.description.trim() || null,
           tax_type: form.tax_type,
+          pricing_mode: form.pricing_mode || 'exclusive',
+          rate_percent: Number(form.igst || Number(form.cgst || 0) + Number(form.sgst || 0)),
           is_intra_state_default: Boolean(form.is_intra_state_default),
           effective_from: form.effective_from || null,
           effective_to: form.effective_to || null,
@@ -199,16 +204,46 @@ export function TaxSettingsPage() {
           </div>
 
           {form.tax_type === 'gst' && (
-            <div className="grid grid-cols-3 gap-3">
-              <FormField label="CGST (%)" htmlFor="tx-cgst">
-                <Input id="tx-cgst" type="number" step="0.001" min="0" max="100" value={form.cgst} onChange={(e) => setForm((f) => ({ ...f, cgst: e.target.value }))} />
-              </FormField>
-              <FormField label="SGST (%)" htmlFor="tx-sgst">
-                <Input id="tx-sgst" type="number" step="0.001" min="0" max="100" value={form.sgst} onChange={(e) => setForm((f) => ({ ...f, sgst: e.target.value }))} />
-              </FormField>
-              <FormField label="IGST (%)" htmlFor="tx-igst">
-                <Input id="tx-igst" type="number" step="0.001" min="0" max="100" value={form.igst} onChange={(e) => setForm((f) => ({ ...f, igst: e.target.value }))} />
-              </FormField>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-taupe">Quick GST Rate Presets:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {GST_RATE_OPTIONS.map((rate) => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({
+                          ...f,
+                          cgst: String(rate / 2),
+                          sgst: String(rate / 2),
+                          igst: String(rate),
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded border border-gold-border bg-midnight text-xs text-gold-light hover:border-gold"
+                    >
+                      {rate}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <FormField label="Pricing Mode" htmlFor="tx-mode">
+                  <Select id="tx-mode" value={form.pricing_mode} onChange={(e) => setForm((f) => ({ ...f, pricing_mode: e.target.value }))}>
+                    <option value="exclusive">Exclusive (Added on top)</option>
+                    <option value="inclusive">Inclusive (Included in price)</option>
+                  </Select>
+                </FormField>
+                <FormField label="CGST (%)" htmlFor="tx-cgst">
+                  <Input id="tx-cgst" type="number" step="0.001" min="0" max="100" value={form.cgst} onChange={(e) => setForm((f) => ({ ...f, cgst: e.target.value }))} />
+                </FormField>
+                <FormField label="SGST (%)" htmlFor="tx-sgst">
+                  <Input id="tx-sgst" type="number" step="0.001" min="0" max="100" value={form.sgst} onChange={(e) => setForm((f) => ({ ...f, sgst: e.target.value }))} />
+                </FormField>
+                <FormField label="IGST (%)" htmlFor="tx-igst">
+                  <Input id="tx-igst" type="number" step="0.001" min="0" max="100" value={form.igst} onChange={(e) => setForm((f) => ({ ...f, igst: e.target.value }))} />
+                </FormField>
+              </div>
             </div>
           )}
 

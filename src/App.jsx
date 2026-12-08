@@ -19,7 +19,11 @@ import { CustomerAuthPage } from './pages/storefront/CustomerAuthPage';
 import { CheckoutPage } from './pages/storefront/CheckoutPage';
 import { OrderConfirmationPage } from './pages/storefront/OrderConfirmationPage';
 import { TrackOrderPage } from './pages/storefront/TrackOrderPage';
-import { InfoPolicyPage } from './pages/storefront/InfoPolicyPage';
+import { PrivacyPolicyPage } from './pages/storefront/PrivacyPolicyPage';
+import { TermsAndConditionsPage } from './pages/storefront/TermsAndConditionsPage';
+import { RefundPolicyPage } from './pages/storefront/RefundPolicyPage';
+import { ShippingDeliveryPolicyPage } from './pages/storefront/ShippingDeliveryPolicyPage';
+import { ContactUsPage } from './pages/storefront/ContactUsPage';
 
 // Customer Account Pages (Phase 2 Preserved)
 import { AccountLayout } from './pages/account/AccountLayout';
@@ -55,6 +59,7 @@ import { ProductFormPage } from './pages/products/ProductFormPage';
 import { InventoryPage } from './pages/inventory/InventoryPage';
 import { OrdersPage } from './pages/orders/OrdersPage';
 import { OrderDetailPage } from './pages/orders/OrderDetailPage';
+import { PaymentsPage } from './pages/payments/PaymentsPage';
 import { CustomersPage } from './pages/customers/CustomersPage';
 import { CouponsPage } from './pages/coupons/CouponsPage';
 import { BannersPage } from './pages/banners/BannersPage';
@@ -92,10 +97,15 @@ export default function App() {
                     <Route path="/track-order" element={<TrackOrderPage />} />
                     <Route path="/login" element={<CustomerAuthPage initialMode="login" />} />
                     <Route path="/register" element={<CustomerAuthPage initialMode="register" />} />
-                    <Route path="/delivery-info" element={<InfoPolicyPage page="delivery" />} />
-                    <Route path="/privacy-policy" element={<InfoPolicyPage page="privacy" />} />
-                    <Route path="/terms" element={<InfoPolicyPage page="terms" />} />
-                    <Route path="/refund-policy" element={<InfoPolicyPage page="refund" />} />
+                    <Route path="/delivery-info" element={<ShippingDeliveryPolicyPage />} />
+                    <Route path="/shipping-policy" element={<ShippingDeliveryPolicyPage />} />
+                    <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+                    <Route path="/terms" element={<TermsAndConditionsPage />} />
+                    <Route path="/terms-and-conditions" element={<TermsAndConditionsPage />} />
+                    <Route path="/refund-policy" element={<RefundPolicyPage />} />
+                    <Route path="/refund-and-cancellation" element={<RefundPolicyPage />} />
+                    <Route path="/contact-us" element={<ContactUsPage />} />
+                    <Route path="/contact" element={<ContactUsPage />} />
 
                     <Route element={<ProtectedCustomerRoute />}>
                       <Route path="/cart" element={<CartPage />} />
@@ -180,6 +190,7 @@ export default function App() {
                       <Route element={<ProtectedAdminRoute requiredPermission="orders.view" />}>
                         <Route path="orders" element={<OrdersPage />} />
                         <Route path="orders/:id" element={<OrderDetailPage />} />
+                        <Route path="payments" element={<PaymentsPage />} />
                       </Route>
                       <Route element={<ProtectedAdminRoute requiredPermission="customers.view" />}>
                         <Route path="customers" element={<CustomersPage />} />

@@ -1,3 +1,16 @@
+export const PAYMENT_STATUS_META = {
+  pending: { label: 'Pending', tone: 'warning' },
+  authorized: { label: 'Authorized', tone: 'gold' },
+  paid: { label: 'Paid', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+  refund_pending: { label: 'Refund Pending', tone: 'warning' },
+  partially_refunded: { label: 'Partially Refunded', tone: 'warning' },
+  refunded: { label: 'Refunded', tone: 'neutral' },
+  cod_pending: { label: 'COD Pending', tone: 'warning' },
+  cod_collected: { label: 'COD Collected', tone: 'success' },
+};
+
 export const ORDER_STATUS_META = {
   payment_pending: { label: 'Payment Pending', tone: 'warning' },
   payment_failed: { label: 'Payment Failed', tone: 'danger' },

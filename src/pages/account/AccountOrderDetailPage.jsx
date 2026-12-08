@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Circle, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Circle, CreditCard, FileText, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../hooks/useConfirm';
 import { cancelMyOrder, fetchMyOrderDetail } from '../../services/customerService';
+import { openPrintableInvoiceWindow } from '../../services/invoiceService';
+import {
+  createRazorpayOrder,
+  loadRazorpayCheckoutScript,
+  reportRazorpayFailure,
+  verifyRazorpayPayment,
+} from '../../services/paymentService';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../components/common/UI';
 import { formatCurrency, formatDate, formatDateTime, getErrorMessage } from '../../utils/formatters';
 import { ORDER_STATUS_META } from '../../utils/orderTransitions';
@@ -42,6 +49,7 @@ export function AccountOrderDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [retryingPayment, setRetryingPayment] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -86,6 +94,70 @@ export function AccountOrderDetailPage() {
     }
   };
 
+  const handleRetryPayment = async () => {
+    setRetryingPayment(true);
+    try {
+      const [rzpInit, RazorpayCtor] = await Promise.all([
+        createRazorpayOrder({ existing_order_id: order.id }),
+        loadRazorpayCheckoutScript(),
+      ]);
+      const rzp = new RazorpayCtor({
+        key: rzpInit.key_id,
+        amount: rzpInit.amount,
+        currency: rzpInit.currency || 'INR',
+        name: rzpInit.store_name || settings?.store_name || 'Bite & Bliss',
+        description: `Order ${order.order_number}`,
+        order_id: rzpInit.razorpay_order_id,
+        prefill: rzpInit.prefill || {},
+        theme: { color: '#C9A45C' },
+        handler: async (response) => {
+          try {
+            const verified = await verifyRazorpayPayment({
+              orderId: order.id,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+            if (verified?.verified) {
+              toast.success('Payment verified and order confirmed!');
+            } else {
+              toast.info(verified?.message || 'Payment verification pending.');
+            }
+            load();
+          } catch (verErr) {
+            toast.error(getErrorMessage(verErr, 'Payment verification failed.'));
+          } finally {
+            setRetryingPayment(false);
+          }
+        },
+        modal: {
+          ondismiss: async () => {
+            await reportRazorpayFailure({
+              orderId: order.id,
+              razorpayOrderId: rzpInit.razorpay_order_id,
+              reason: 'Customer closed retry payment modal',
+            });
+            setRetryingPayment(false);
+          },
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Unable to start payment retry.'));
+      setRetryingPayment(false);
+    }
+  };
+
+  const handleOpenInvoice = () => {
+    const inv = Array.isArray(order?.invoices) ? order.invoices[0] : order?.invoices;
+    if (!inv) return;
+    try {
+      openPrintableInvoiceWindow(inv, order);
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
   if (loading) return <LoadingState message="Loading order details..." />;
   if (error) return <ErrorBanner message={error} onRetry={load} />;
   if (!order) {
@@ -120,6 +192,19 @@ export function AccountOrderDetailPage() {
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-serif text-2xl sm:text-3xl text-gold-light">{order.order_number}</span>
           <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge>
+          {(Array.isArray(order.invoices) ? order.invoices[0] : order.invoices) && (
+            <Button variant="secondary" size="sm" onClick={handleOpenInvoice}>
+              <FileText className="w-4 h-4" /> Print / PDF Invoice
+            </Button>
+          )}
+          {order.payment_method === 'razorpay' &&
+            ['pending', 'failed'].includes(order.payment_status) &&
+            ['payment_pending', 'payment_failed'].includes(order.order_status) &&
+            settings?.razorpay_enabled && (
+              <Button size="sm" loading={retryingPayment} onClick={handleRetryPayment}>
+                <CreditCard className="w-4 h-4" /> Complete Payment
+              </Button>
+            )}
           {order.order_status === 'placed' && (
             <Button variant="danger" size="sm" loading={cancelling} onClick={handleCancelOrder}>
               Cancel Order

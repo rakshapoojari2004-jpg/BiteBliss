@@ -156,41 +156,91 @@ export function getProductRatingSummary(product) {
   };
 }
 
-export function calculateGstDisplayBreakdown(taxableAmount, taxConfig, isGstRegistered) {
+export const GST_RATE_OPTIONS = [0, 5, 12, 18, 28];
+
+export function calculateGstDisplayBreakdown(
+  taxableAmount,
+  taxConfig,
+  isGstRegistered,
+  { sellerState = null, buyerState = null, pricingMode = null } = {}
+) {
   if (!isGstRegistered || !taxConfig || !taxConfig.is_active || taxConfig.tax_type === 'none') {
-    return { applicable: false, totalTax: 0, components: [] };
+    return {
+      applicable: false,
+      pricingMode: 'exclusive',
+      supplyType: 'none',
+      taxableValue: roundMoney(taxableAmount),
+      totalTax: 0,
+      exclusiveAddition: 0,
+      components: [],
+    };
   }
 
   const today = getTodayLocalDateString();
   if (taxConfig.effective_from && today < taxConfig.effective_from) {
-    return { applicable: false, totalTax: 0, components: [] };
+    return {
+      applicable: false,
+      pricingMode: 'exclusive',
+      supplyType: 'none',
+      taxableValue: roundMoney(taxableAmount),
+      totalTax: 0,
+      exclusiveAddition: 0,
+      components: [],
+    };
   }
   if (taxConfig.effective_to && today > taxConfig.effective_to) {
-    return { applicable: false, totalTax: 0, components: [] };
+    return {
+      applicable: false,
+      pricingMode: 'exclusive',
+      supplyType: 'none',
+      taxableValue: roundMoney(taxableAmount),
+      totalTax: 0,
+      exclusiveAddition: 0,
+      components: [],
+    };
   }
 
+  const cleanSellerState = String(sellerState || '').trim().toLowerCase();
+  const cleanBuyerState = String(buyerState || '').trim().toLowerCase();
+  const isIntra =
+    cleanSellerState && cleanBuyerState
+      ? cleanSellerState === cleanBuyerState
+      : Boolean(taxConfig.is_intra_state_default);
+  const supplyType = isIntra ? 'intra_state' : 'inter_state';
+
+  const resolvedMode = pricingMode || taxConfig.pricing_mode || 'exclusive';
   const activeComps = (taxConfig.tax_components || []).filter((c) => {
     if (!c.is_active || c.component_type === 'NONE') return false;
-    if (taxConfig.is_intra_state_default) {
-      return c.component_type === 'CGST' || c.component_type === 'SGST';
-    }
-    return c.component_type === 'IGST';
+    return isIntra ? c.component_type === 'CGST' || c.component_type === 'SGST' : c.component_type === 'IGST';
   });
+
+  const amountNum = roundMoney(taxableAmount);
+  const totalRate = activeComps.reduce((sum, c) => sum + Number(c.rate_percent || 0), 0);
+  const taxableValue =
+    resolvedMode === 'inclusive' && totalRate > 0
+      ? roundMoney((amountNum * 100) / (100 + totalRate))
+      : amountNum;
 
   const components = activeComps.map((c) => {
     const rate = Number(c.rate_percent || 0);
-    const amount = roundMoney((Number(taxableAmount || 0) * rate) / 100);
+    const amount = roundMoney((taxableValue * rate) / 100);
     return {
       component_type: c.component_type,
       rate_percent: rate,
+      taxable_amount: taxableValue,
       tax_amount: amount,
+      pricing_mode: resolvedMode,
     };
   });
 
   const totalTax = roundMoney(components.reduce((sum, c) => sum + c.tax_amount, 0));
   return {
     applicable: totalTax > 0 || components.length > 0,
+    pricingMode: resolvedMode,
+    supplyType,
+    taxableValue,
     totalTax,
+    exclusiveAddition: resolvedMode === 'inclusive' ? 0 : totalTax,
     components,
   };
 }

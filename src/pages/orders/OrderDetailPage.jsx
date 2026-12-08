@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, CreditCard, FileText } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { fetchOrderDetail, updateOrderAdminNotes, updateOrderStatus } from '../../services/commerceService';
+import { issueOrderInvoice, openPrintableInvoiceWindow } from '../../services/invoiceService';
 import { Button, Card, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../components/common/UI';
 import { FormField, Select, Textarea } from '../../components/forms/FormControls';
 import { formatCurrency, formatDate, formatDateTime, getErrorMessage } from '../../utils/formatters';
-import { getAllowedNextStatuses, ORDER_STATUS_META } from '../../utils/orderTransitions';
+import { getAllowedNextStatuses, ORDER_STATUS_META, PAYMENT_STATUS_META } from '../../utils/orderTransitions';
 
 export function OrderDetailPage() {
   const { id } = useParams();
@@ -23,6 +24,7 @@ export function OrderDetailPage() {
   const [statusNote, setStatusNote] = useState('');
   const [adminNotes, setAdminNotes] = useState('');
   const [updating, setUpdating] = useState(false);
+  const [issuingInvoice, setIssuingInvoice] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -64,6 +66,30 @@ export function OrderDetailPage() {
     try {
       await updateOrderAdminNotes(id, adminNotes);
       toast.success('Admin notes saved.');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    }
+  };
+
+  const orderInvoice = Array.isArray(order?.invoices) ? order.invoices[0] : order?.invoices;
+
+  const handleIssueInvoice = async () => {
+    setIssuingInvoice(true);
+    try {
+      await issueOrderInvoice({ orderId: id });
+      toast.success('Immutable invoice snapshot generated.');
+      load();
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Unable to issue invoice.'));
+    } finally {
+      setIssuingInvoice(false);
+    }
+  };
+
+  const handlePrintInvoice = () => {
+    if (!orderInvoice) return;
+    try {
+      openPrintableInvoiceWindow(orderInvoice, order);
     } catch (err) {
       toast.error(getErrorMessage(err));
     }
@@ -207,6 +233,11 @@ export function OrderDetailPage() {
                   <span className="text-taupe">Payment:</span> {String(order.payment_method || 'cod').toUpperCase()} (
                   {String(order.payment_status || 'pending').replace(/_/g, ' ')})
                 </p>
+                {Number(order.shipping_tax_amount || 0) > 0 && (
+                  <p>
+                    <span className="text-taupe">Shipping Tax:</span> {formatCurrency(order.shipping_tax_amount)}
+                  </p>
+                )}
               </div>
               {order.delivery_address_snapshot && (
                 <div className="pt-3 border-t border-gold-border/50 text-xs text-cream">
@@ -221,6 +252,75 @@ export function OrderDetailPage() {
                 </div>
               )}
             </div>
+          </Card>
+
+          <Card
+            title="Invoice & Receipt"
+            action={
+              orderInvoice ? (
+                <Button size="sm" onClick={handlePrintInvoice}>
+                  <FileText className="w-4 h-4" /> Print / PDF
+                </Button>
+              ) : (
+                canManage &&
+                !String(id).startsWith('demo-') && (
+                  <Button size="sm" variant="secondary" loading={issuingInvoice} onClick={handleIssueInvoice}>
+                    <FileText className="w-4 h-4" /> Generate Invoice
+                  </Button>
+                )
+              )
+            }
+          >
+            {orderInvoice ? (
+              <div className="space-y-1.5 text-xs">
+                <p className="text-ivory font-semibold text-sm">{orderInvoice.invoice_number}</p>
+                <p className="text-cream">
+                  Type: <span className="uppercase text-gold-light">{String(orderInvoice.invoice_type).replace(/_/g, ' ')}</span>
+                </p>
+                <p className="text-taupe">Issued: {formatDateTime(orderInvoice.issued_at)}</p>
+                {orderInvoice.seller_gstin_snapshot && (
+                  <p className="text-cream">Seller GSTIN: {orderInvoice.seller_gstin_snapshot}</p>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs text-taupe">
+                No invoice issued yet. Historical snapshots are preserved immutably once generated.
+              </p>
+            )}
+          </Card>
+
+          <Card
+            title="Payment Transactions"
+            action={
+              <Link to="/admin/payments" className="text-xs text-gold-light hover:underline inline-flex items-center gap-1">
+                <CreditCard className="w-3.5 h-3.5" /> All Payments
+              </Link>
+            }
+          >
+            {(order.payments || []).length === 0 ? (
+              <p className="text-xs text-taupe">
+                No gateway payment records logged for this order ({String(order.payment_method || 'cod').toUpperCase()} —{' '}
+                {String(order.payment_status || 'pending').replace(/_/g, ' ')}).
+              </p>
+            ) : (
+              <ul className="space-y-2.5 text-xs">
+                {order.payments.map((p) => {
+                  const pMeta = PAYMENT_STATUS_META[p.status] || { label: p.status, tone: 'neutral' };
+                  return (
+                    <li key={p.id} className="rounded-lg bg-midnight border border-gold-border/60 p-3 space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-ivory uppercase">{p.method || p.provider}</span>
+                        <StatusBadge tone={pMeta.tone}>{pMeta.label}</StatusBadge>
+                      </div>
+                      <p className="text-gold-light font-semibold tabular-nums">{formatCurrency(p.amount)}</p>
+                      {p.razorpay_order_id && <p className="text-taupe font-mono">Rzp Ord: {p.razorpay_order_id}</p>}
+                      {p.razorpay_payment_id && <p className="text-cream font-mono">Rzp Pay: {p.razorpay_payment_id}</p>}
+                      {p.failure_reason && <p className="text-danger">{p.failure_reason}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </Card>
 
           {canManage && (

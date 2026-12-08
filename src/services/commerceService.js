@@ -1,5 +1,6 @@
 import { requireSupabase } from './supabaseClient';
 import { logAdminAction } from './authService';
+import { fetchOrderPayments } from './paymentService';
 import {
   findDemoCustomerById,
   findDemoOrderById,
@@ -80,7 +81,8 @@ export async function fetchOrderDetail(orderId) {
   if (data?.order_status_history) {
     data.order_status_history.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   }
-  return data;
+  const payments = await fetchOrderPayments(orderId).catch(() => []);
+  return { ...data, payments };
 }
 
 export async function updateOrderStatus({ orderId, newStatus, note = '' }) {

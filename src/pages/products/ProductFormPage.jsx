@@ -31,6 +31,7 @@ const INITIAL_PRODUCT = {
   name: '',
   slug: '',
   sku: '',
+  hsn_code: '',
   short_description: '',
   description: '',
   selling_price: '',
@@ -125,6 +126,7 @@ export function ProductFormPage() {
           name: prod.name || '',
           slug: prod.slug || '',
           sku: prod.sku || '',
+          hsn_code: prod.hsn_code || '',
           short_description: prod.short_description || '',
           description: prod.description || '',
           selling_price: prod.selling_price ?? '',
@@ -183,6 +185,7 @@ export function ProductFormPage() {
         name: form.name.trim(),
         slug: (form.slug || slugify(form.name)).trim(),
         sku: form.sku.trim() || null,
+        hsn_code: form.hsn_code.trim() || null,
         short_description: form.short_description.trim() || null,
         description: form.description.trim() || null,
         selling_price: Number(form.selling_price),
@@ -395,6 +398,10 @@ export function ProductFormPage() {
 
             <FormField label="SKU" htmlFor="p-sku">
               <Input id="p-sku" value={form.sku} onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))} disabled={!canManage} />
+            </FormField>
+
+            <FormField label="HSN Code (Optional GST Classification)" htmlFor="p-hsn">
+              <Input id="p-hsn" value={form.hsn_code} onChange={(e) => setForm((f) => ({ ...f, hsn_code: e.target.value }))} disabled={!canManage} placeholder="e.g., 1905" />
             </FormField>
 
             <FormField label="Primary Supplier (Optional)" htmlFor="p-sup">

@@ -9,6 +9,7 @@ import {
   Percent,
   TicketPercent,
   ShoppingBag,
+  CreditCard,
   Users,
   ShieldCheck,
   Image as ImageIcon,
@@ -45,6 +46,7 @@ const NAV_GROUPS = [
     label: 'Commerce & Fulfilment',
     items: [
       { to: '/admin/orders', label: 'Orders', icon: ShoppingBag, perm: 'orders.view' },
+      { to: '/admin/payments', label: 'Payments & Refunds', icon: CreditCard, perm: 'orders.view' },
       { to: '/admin/customers', label: 'Customers', icon: Users, perm: 'customers.view' },
       { to: '/admin/coupons', label: 'Coupons', icon: TicketPercent, perm: 'coupons.view' },
       { to: '/admin/delivery', label: 'Delivery & Pickup', icon: MapPin, perm: 'delivery.view' },
@@ -70,6 +72,7 @@ const ROUTE_TITLES = {
   '/admin/inventory': 'Inventory & Stock History',
   '/admin/suppliers': 'Bakery Suppliers',
   '/admin/orders': 'Order Management',
+  '/admin/payments': 'Payments, Refunds & Webhooks',
   '/admin/customers': 'Customers',
   '/admin/coupons': 'Coupons & Promotions',
   '/admin/delivery': 'Delivery Zones & Slots',

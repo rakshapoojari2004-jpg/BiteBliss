@@ -1,5 +1,6 @@
 import { requireSupabase } from './supabaseClient';
 import { isMissingDatabaseObjectError } from '../utils/formatters';
+import { fetchOrderPayments } from './paymentService';
 import {
   cancelDemoOrderRecord,
   findDemoOrderById,
@@ -383,7 +384,9 @@ export async function fetchMyOrderDetail(orderId, customerOrOpts) {
   if (data?.order_status_history) {
     data.order_status_history.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   }
-  return data;
+  if (!data) return null;
+  const payments = await fetchOrderPayments(orderId).catch(() => []);
+  return { ...data, payments };
 }
 
 export async function cancelMyOrder(orderId, reason = 'Cancelled by customer') {

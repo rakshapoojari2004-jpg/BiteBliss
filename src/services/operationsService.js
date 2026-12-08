@@ -13,23 +13,26 @@ export async function fetchTaxConfigurations() {
   return data || [];
 }
 
+const PHASE4_TAX_CONFIG_KEYS = ['pricing_mode', 'rate_percent'];
+
 export async function saveTaxConfiguration(payload, components = [], existingId = null) {
   const client = requireSupabase();
   let config;
-  if (existingId) {
-    const { data, error } = await client
-      .from('tax_configurations')
-      .update(payload)
-      .eq('id', existingId)
-      .select()
-      .single();
-    if (error) throw error;
-    config = data;
-  } else {
-    const { data, error } = await client.from('tax_configurations').insert(payload).select().single();
-    if (error) throw error;
-    config = data;
+  const performWrite = async (dataPayload) =>
+    existingId
+      ? client.from('tax_configurations').update(dataPayload).eq('id', existingId).select().single()
+      : client.from('tax_configurations').insert(dataPayload).select().single();
+
+  let { data, error } = await performWrite(payload);
+  if (error && (String(error.code || '') === 'PGRST204' || String(error.code || '') === '42703')) {
+    const trimmed = { ...payload };
+    PHASE4_TAX_CONFIG_KEYS.forEach((k) => delete trimmed[k]);
+    const retry = await performWrite(trimmed);
+    data = retry.data;
+    error = retry.error;
   }
+  if (error) throw error;
+  config = data;
 
   if (existingId) {
     const { error: delErr } = await client.from('tax_components').delete().eq('tax_configuration_id', config.id);
@@ -142,14 +145,51 @@ export async function fetchBusinessSettings() {
   return data;
 }
 
+const PHASE4_SETTINGS_KEYS = [
+  'registered_state',
+  'delivery_enabled',
+  'default_delivery_charge',
+  'free_delivery_threshold',
+  'shipping_taxable',
+  'shipping_tax_configuration_id',
+  'cod_enabled',
+  'razorpay_enabled',
+  'razorpay_mode',
+  'razorpay_key_id',
+  'razorpay_methods_json',
+  'invoice_enabled',
+  'invoice_prefix',
+  'invoice_auto_generate_on_paid',
+  'invoice_terms',
+  'email_notifications_enabled',
+  'email_sender_name',
+  'email_sender_address',
+];
+
 export async function updateBusinessSettings(id, payload) {
   const client = requireSupabase();
-  const { data, error } = await client
+  let phase4Pending = false;
+  let { data, error } = await client
     .from('business_settings')
     .update(payload)
     .eq('id', id)
     .select()
     .single();
+
+  if (error && (String(error.code || '') === 'PGRST204' || String(error.code || '') === '42703')) {
+    const basePayload = { ...payload };
+    PHASE4_SETTINGS_KEYS.forEach((k) => delete basePayload[k]);
+    const retry = await client
+      .from('business_settings')
+      .update(basePayload)
+      .eq('id', id)
+      .select()
+      .single();
+    data = retry.data;
+    error = retry.error;
+    phase4Pending = true;
+  }
+
   if (error) throw error;
   if (data) updatePublicStorefrontCache({ settings: data });
   await logAdminAction({
@@ -158,7 +198,7 @@ export async function updateBusinessSettings(id, payload) {
     entityId: id,
     after: { store_name: data.store_name, store_status: data.store_status, is_gst_registered: data.is_gst_registered },
   });
-  return data;
+  return { ...data, phase4Pending };
 }
 
 // ---- STAFF, ROLES & PERMISSIONS ----

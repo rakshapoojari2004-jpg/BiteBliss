@@ -1,0 +1,181 @@
+import { requireSupabase } from './supabaseClient';
+import { isMissingDatabaseObjectError } from '../utils/formatters';
+
+let razorpayScriptPromise = null;
+
+export function loadRazorpayCheckoutScript() {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Razorpay Checkout requires a browser environment.'));
+  }
+  if (window.Razorpay) {
+    return Promise.resolve(window.Razorpay);
+  }
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => {
+        if (window.Razorpay) resolve(window.Razorpay);
+        else reject(new Error('Razorpay SDK loaded without global constructor.'));
+      };
+      script.onerror = () => {
+        razorpayScriptPromise = null;
+        reject(new Error('Failed to load Razorpay Checkout script. Please check your network connection.'));
+      };
+      document.body.appendChild(script);
+    });
+  }
+  return razorpayScriptPromise;
+}
+
+export async function createRazorpayOrder(payload) {
+  const client = requireSupabase();
+  const { data, error } = await client.functions.invoke('razorpay-create-order', { body: payload });
+  if (error) {
+    throw new Error(error.message || 'Unable to initialize Razorpay order on server.');
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+  return data;
+}
+
+export async function verifyRazorpayPayment({
+  orderId,
+  razorpayOrderId,
+  razorpayPaymentId,
+  razorpaySignature,
+}) {
+  const client = requireSupabase();
+  const { data, error } = await client.functions.invoke('razorpay-verify-payment', {
+    body: {
+      action: 'verify',
+      order_id: orderId,
+      razorpay_order_id: razorpayOrderId,
+      razorpay_payment_id: razorpayPaymentId,
+      razorpay_signature: razorpaySignature,
+    },
+  });
+  if (error) {
+    throw new Error(error.message || 'Server payment verification failed.');
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+  return data;
+}
+
+export async function reportRazorpayFailure({ orderId, razorpayOrderId, reason }) {
+  if (!orderId || !razorpayOrderId) return null;
+  const client = requireSupabase();
+  const { data } = await client.functions
+    .invoke('razorpay-verify-payment', {
+      body: {
+        action: 'mark_failed',
+        order_id: orderId,
+        razorpay_order_id: razorpayOrderId,
+        reason,
+      },
+    })
+    .catch(() => ({ data: null }));
+  return data;
+}
+
+export async function fetchOrderPayments(orderId) {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('payments')
+    .select('*, payment_attempts(*), payment_refunds(*)')
+    .eq('order_id', orderId)
+    .order('created_at', { ascending: false });
+  if (error) {
+    if (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501') {
+      return [];
+    }
+    throw error;
+  }
+  return data || [];
+}
+
+export async function fetchAdminPayments({
+  status = '',
+  method = '',
+  refundStatus = '',
+  search = '',
+  fromDate = '',
+  toDate = '',
+} = {}) {
+  const client = requireSupabase();
+  let query = client
+    .from('payments')
+    .select(`
+      *,
+      order:orders(id, order_number, order_status, payment_status, fulfilment_type, customer_name_snapshot, customer_email_snapshot, customer_phone_snapshot, total_amount),
+      payment_attempts(id, attempt_number, status, error_description, created_at),
+      payment_refunds(id, razorpay_refund_id, amount, status, reason, created_at)
+    `)
+    .order('created_at', { ascending: false });
+
+  if (status) query = query.eq('status', status);
+  if (method) query = query.eq('provider', method);
+  if (refundStatus) query = query.eq('refund_status', refundStatus);
+  if (fromDate) query = query.gte('created_at', `${fromDate}T00:00:00Z`);
+  if (toDate) query = query.lte('created_at', `${toDate}T23:59:59Z`);
+
+  const { data, error } = await query;
+  if (error) {
+    if (isMissingDatabaseObjectError(error)) {
+      const wrapped = new Error('Payments table is not initialized yet. Execute database_phase4_migration.sql in Supabase SQL Editor.');
+      wrapped.isMissingMigration = true;
+      throw wrapped;
+    }
+    throw error;
+  }
+
+  let rows = data || [];
+  if (search.trim()) {
+    const q = search.trim().toLowerCase();
+    rows = rows.filter((p) => {
+      const hay = `${p.razorpay_order_id || ''} ${p.razorpay_payment_id || ''} ${p.order?.order_number || ''} ${p.order?.customer_name_snapshot || ''} ${p.order?.customer_email_snapshot || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }
+  return rows;
+}
+
+export async function fetchWebhookEvents(limit = 50) {
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('payment_webhook_events')
+    .select('id, event_id, event_type, razorpay_order_id, razorpay_payment_id, signature_verified, processing_status, error_message, processed_at, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (isMissingDatabaseObjectError(error) || String(error.code || '') === '42501') {
+      return [];
+    }
+    throw error;
+  }
+  return data || [];
+}
+
+export async function reconcileAdminPayment(paymentId) {
+  const client = requireSupabase();
+  const { data, error } = await client.functions.invoke('razorpay-admin-actions', {
+    body: { action: 'reconcile_payment', payment_id: paymentId },
+  });
+  if (error) throw new Error(error.message || 'Failed to reconcile payment.');
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+
+export async function initiateAdminRefund({ paymentId, amount, reason }) {
+  const client = requireSupabase();
+  const { data, error } = await client.functions.invoke('razorpay-admin-actions', {
+    body: { action: 'initiate_refund', payment_id: paymentId, amount: Number(amount), reason },
+  });
+  if (error) throw new Error(error.message || 'Failed to initiate refund.');
+  if (data?.error) throw new Error(data.error);
+  return data;
+}

@@ -119,15 +119,27 @@ export async function fetchProductById(id) {
 
 export async function saveProduct(payload, existingId = null) {
   const client = requireSupabase();
-  if (existingId) {
-    const { data, error } = await client.from('products').update(payload).eq('id', existingId).select().single();
-    if (error) throw error;
-    await logAdminAction({ action: 'product.updated', entityType: 'products', entityId: data.id, after: { name: data.name, selling_price: data.selling_price, is_active: data.is_active } });
-    return data;
+  const performWrite = async (dataPayload) =>
+    existingId
+      ? client.from('products').update(dataPayload).eq('id', existingId).select().single()
+      : client.from('products').insert(dataPayload).select().single();
+
+  let { data, error } = await performWrite(payload);
+  if (error && (String(error.code || '') === 'PGRST204' || String(error.code || '') === '42703')) {
+    const trimmed = { ...payload };
+    delete trimmed.hsn_code;
+    const retry = await performWrite(trimmed);
+    data = retry.data;
+    error = retry.error;
   }
-  const { data, error } = await client.from('products').insert(payload).select().single();
   if (error) throw error;
-  await logAdminAction({ action: 'product.created', entityType: 'products', entityId: data.id, after: { name: data.name, selling_price: data.selling_price } });
+
+  await logAdminAction({
+    action: existingId ? 'product.updated' : 'product.created',
+    entityType: 'products',
+    entityId: data.id,
+    after: { name: data.name, selling_price: data.selling_price, is_active: data.is_active },
+  });
   return data;
 }
 

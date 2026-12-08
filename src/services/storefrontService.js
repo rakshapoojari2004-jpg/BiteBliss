@@ -11,7 +11,7 @@ const PUBLIC_PRODUCT_SELECT = `
   product_images(id, image_url, alt_text, display_order, is_primary),
   product_variants(id, variant_name, weight_label, weight_grams, flavour, is_eggless, price_adjustment, selling_price_override, is_available, is_active, display_order),
   inventory_items(id, variant_id, track_inventory, stock_quantity, reserved_quantity, available_quantity, low_stock_threshold, allow_backorder),
-  tax_configuration:tax_configurations(id, name, tax_type, is_intra_state_default, effective_from, effective_to, is_active, tax_components(*)),
+  tax_configuration:tax_configurations(*, tax_components(*)),
   product_reviews(id, rating, is_approved)
 `;
 
@@ -60,9 +60,7 @@ export async function fetchPublicBusinessSettings() {
   const client = requireSupabase();
   const { data, error } = await client
     .from('business_settings')
-    .select(
-      'store_name, brand_tagline, brand_description, logo_url, contact_email, contact_phone, business_address, city, state, postal_code, country, currency_code, currency_symbol, timezone, social_links, store_status, seo_title, seo_description, is_gst_registered, gstin, legal_business_name, fssai_number, pickup_enabled, pickup_address, pickup_instructions, default_cutoff_hours, coupons_stackable'
-    )
+    .select('*')
     .eq('singleton_key', 'default')
     .maybeSingle();
   if (error) {
