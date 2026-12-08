@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { CakeSlice, Heart, ShoppingBag, Star } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useWishlist } from '../../context/WishlistContext';
 import { useToast } from '../../context/ToastContext';
@@ -15,6 +16,8 @@ import {
 
 export function ProductCard({ product }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { isAuthenticated } = useAuth();
   const { addItem } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { settings } = useStore();
@@ -44,6 +47,12 @@ export function ProductCard({ product }) {
       return;
     }
 
+    if (!isAuthenticated) {
+      toast.info('Please sign in to add items to your bag.');
+      navigate('/login', { state: { from: location } });
+      return;
+    }
+
     setAdding(true);
     try {
       await addItem({
@@ -64,6 +73,11 @@ export function ProductCard({ product }) {
   const handleWishlist = async (e) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!isAuthenticated) {
+      toast.info('Please sign in to like or save products.');
+      navigate('/login', { state: { from: location } });
+      return;
+    }
     try {
       const added = await toggleWishlist(product.id);
       toast.success(added ? `Saved "${product.name}" to wishlist.` : `Removed "${product.name}" from wishlist.`);

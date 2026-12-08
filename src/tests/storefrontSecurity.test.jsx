@@ -15,14 +15,17 @@ vi.mock('../context/StoreContext', () => ({
   useStore: () => ({ settings: { store_name: 'Bite & Bliss' } }),
 }));
 
-function renderCustomerRoute() {
+function renderCustomerRoute(initialPath = '/account/orders') {
   return render(
-    <MemoryRouter initialEntries={['/account/orders']}>
+    <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
         <Route path="/login" element={<div>Customer Login View</div>} />
         <Route path="/unauthorized" element={<div>Unauthorized View</div>} />
         <Route element={<ProtectedCustomerRoute />}>
           <Route path="/account/orders" element={<div>Customer Orders View</div>} />
+          <Route path="/checkout" element={<div>Checkout View</div>} />
+          <Route path="/cart" element={<div>Cart View</div>} />
+          <Route path="/wishlist" element={<div>Wishlist View</div>} />
         </Route>
       </Routes>
     </MemoryRouter>
@@ -30,10 +33,13 @@ function renderCustomerRoute() {
 }
 
 describe('ProtectedCustomerRoute', () => {
-  it('redirects unauthenticated shoppers to /login', () => {
+  it('redirects unauthenticated shoppers to /login from /account, /checkout, /cart, and /wishlist', () => {
     mockUseAuth.mockReturnValue({ loading: false, isAuthenticated: false, isActive: false });
-    renderCustomerRoute();
-    expect(screen.getByText('Customer Login View')).toBeInTheDocument();
+    for (const path of ['/account/orders', '/checkout', '/cart', '/wishlist']) {
+      const { unmount } = renderCustomerRoute(path);
+      expect(screen.getByText('Customer Login View')).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('blocks deactivated accounts to /unauthorized', () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   CakeSlice,
@@ -39,6 +39,8 @@ import {
 
 export function ProductDetailPage() {
   const { slug } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { isAuthenticated, profile, customerProfile } = useAuth();
   const { addItem } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
@@ -217,6 +219,11 @@ export function ProductDetailPage() {
 
   const handleAddToCart = async () => {
     if (!availability.available) return;
+    if (!isAuthenticated) {
+      toast.info('Please sign in to add items to your bag.');
+      navigate('/login', { state: { from: location } });
+      return;
+    }
     setCustomError('');
 
     // Validate required customizations
@@ -710,6 +717,11 @@ export function ProductDetailPage() {
             <button
               type="button"
               onClick={async () => {
+                if (!isAuthenticated) {
+                  toast.info('Please sign in to like or save products.');
+                  navigate('/login', { state: { from: location } });
+                  return;
+                }
                 try {
                   const added = await toggleWishlist(product.id);
                   toast.success(added ? 'Saved to wishlist.' : 'Removed from wishlist.');

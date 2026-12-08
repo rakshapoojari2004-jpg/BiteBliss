@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useAuth } from './AuthContext';
 import { addDbWishlistItem, fetchDbWishlist, removeDbWishlistItem } from '../services/customerService';
 
-const GUEST_WISHLIST_KEY = 'bb_guest_wishlist_v1';
+const USER_WISHLIST_PREFIX = 'bb_user_wishlist_v1_';
 const WishlistContext = createContext(null);
 
 function isMissingPhase2TableError(err) {
@@ -10,9 +10,14 @@ function isMissingPhase2TableError(err) {
   return err?.code === '42P01' || err?.code === 'PGRST205' || msg.includes('Could not find the table') || msg.includes('does not exist');
 }
 
-function readGuestWishlist() {
+function getUserWishlistKey(userId) {
+  return `${USER_WISHLIST_PREFIX}${userId || 'auth'}`;
+}
+
+function readUserWishlist(userId) {
+  if (!userId) return [];
   try {
-    const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
+    const raw = localStorage.getItem(getUserWishlistKey(userId));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -20,32 +25,38 @@ function readGuestWishlist() {
   }
 }
 
-function writeGuestWishlist(ids) {
+function writeUserWishlist(userId, ids) {
+  if (!userId) return;
   try {
-    localStorage.setItem(GUEST_WISHLIST_KEY, JSON.stringify(ids));
+    localStorage.setItem(getUserWishlistKey(userId), JSON.stringify(ids));
   } catch {
     // Ignore storage errors
   }
 }
 
 export function WishlistProvider({ children }) {
-  const { customerProfile, isAuthenticated } = useAuth();
+  const { user, customerProfile, isAuthenticated } = useAuth();
+  const activeUserKey = isAuthenticated ? user?.id || customerProfile?.id || 'auth' : null;
   const [wishlistRows, setWishlistRows] = useState([]);
-  const [guestIds, setGuestIds] = useState(() => readGuestWishlist());
+  const [localIds, setLocalIds] = useState([]);
   const [dbAvailable, setDbAvailable] = useState(true);
   const [loading, setLoading] = useState(false);
 
-  const loadWishlist = useCallback(async (custId) => {
-    if (!custId) return;
+  const loadWishlist = useCallback(async (custId, uKey) => {
+    if (!custId) {
+      setWishlistRows([]);
+      setLocalIds(readUserWishlist(uKey));
+      return;
+    }
     setLoading(true);
     try {
-      const localIds = readGuestWishlist();
-      if (localIds.length > 0) {
-        for (const pid of localIds) {
+      const savedLocal = readUserWishlist(uKey);
+      if (savedLocal.length > 0) {
+        for (const pid of savedLocal) {
           await addDbWishlistItem(custId, pid);
         }
-        writeGuestWishlist([]);
-        setGuestIds([]);
+        writeUserWishlist(uKey, []);
+        setLocalIds([]);
       }
       const rows = await fetchDbWishlist(custId);
       setWishlistRows(rows);
@@ -53,6 +64,7 @@ export function WishlistProvider({ children }) {
     } catch (err) {
       if (isMissingPhase2TableError(err)) {
         setDbAvailable(false);
+        setLocalIds(readUserWishlist(uKey));
       }
     } finally {
       setLoading(false);
@@ -61,27 +73,37 @@ export function WishlistProvider({ children }) {
 
   useEffect(() => {
     if (isAuthenticated && customerProfile?.id) {
-      loadWishlist(customerProfile.id);
-    } else if (!isAuthenticated) {
+      loadWishlist(customerProfile.id, activeUserKey);
+    } else if (isAuthenticated) {
       setWishlistRows([]);
+      setDbAvailable(false);
+      setLocalIds(readUserWishlist(activeUserKey));
+    } else {
+      setWishlistRows([]);
+      setLocalIds([]);
       setDbAvailable(true);
-      setGuestIds(readGuestWishlist());
     }
-  }, [isAuthenticated, customerProfile?.id, loadWishlist]);
+  }, [isAuthenticated, customerProfile?.id, activeUserKey, loadWishlist]);
 
   const useDbWishlist = Boolean(isAuthenticated && customerProfile?.id && dbAvailable);
 
   const wishlistIds = useMemo(() => {
+    if (!isAuthenticated) return [];
     if (useDbWishlist) {
       return wishlistRows.map((r) => r.product_id);
     }
-    return guestIds;
-  }, [useDbWishlist, wishlistRows, guestIds]);
+    return localIds;
+  }, [isAuthenticated, useDbWishlist, wishlistRows, localIds]);
 
   const isWishlisted = useCallback((productId) => wishlistIds.includes(productId), [wishlistIds]);
 
   const toggleWishlist = useCallback(
     async (productId) => {
+      if (!isAuthenticated) {
+        const err = new Error('Please sign in to like or save products.');
+        err.code = 'AUTH_REQUIRED';
+        throw err;
+      }
       const exists = wishlistIds.includes(productId);
       if (useDbWishlist) {
         try {
@@ -90,21 +112,21 @@ export function WishlistProvider({ children }) {
           } else {
             await addDbWishlistItem(customerProfile.id, productId);
           }
-          await loadWishlist(customerProfile.id);
+          await loadWishlist(customerProfile.id, activeUserKey);
           return !exists;
         } catch (err) {
           if (!isMissingPhase2TableError(err)) throw err;
           setDbAvailable(false);
         }
       }
-      const current = readGuestWishlist();
+      const current = readUserWishlist(activeUserKey);
       const existsLocal = current.includes(productId);
       const next = existsLocal ? current.filter((id) => id !== productId) : [...current, productId];
-      writeGuestWishlist(next);
-      setGuestIds(next);
+      writeUserWishlist(activeUserKey, next);
+      setLocalIds(next);
       return !existsLocal;
     },
-    [wishlistIds, useDbWishlist, customerProfile?.id, loadWishlist]
+    [isAuthenticated, wishlistIds, useDbWishlist, customerProfile?.id, activeUserKey, loadWishlist]
   );
 
   const value = useMemo(
@@ -115,9 +137,9 @@ export function WishlistProvider({ children }) {
       loading,
       isWishlisted,
       toggleWishlist,
-      refreshWishlist: () => customerProfile?.id && loadWishlist(customerProfile.id),
+      refreshWishlist: () => isAuthenticated && customerProfile?.id && loadWishlist(customerProfile.id, activeUserKey),
     }),
-    [wishlistRows, wishlistIds, useDbWishlist, loading, isWishlisted, toggleWishlist, customerProfile?.id, loadWishlist]
+    [wishlistRows, wishlistIds, useDbWishlist, loading, isWishlisted, toggleWishlist, isAuthenticated, customerProfile?.id, activeUserKey, loadWishlist]
   );
 
   return <WishlistContext.Provider value={value}>{children}</WishlistContext.Provider>;

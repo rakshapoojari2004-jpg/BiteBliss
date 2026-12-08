@@ -5,6 +5,7 @@ import emblemImg from '../../assets/emblem.png';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 import { useStore } from '../../context/StoreContext';
+import { useToast } from '../../context/ToastContext';
 import { useWishlist } from '../../context/WishlistContext';
 import { fetchPublicBanners, fetchPublicProducts } from '../../services/storefrontService';
 import { AnnouncementBar } from './AnnouncementBar';
@@ -16,6 +17,7 @@ export function StorefrontLayout() {
   const { user, isAuthenticated, isAuthorizedAdmin, isAuthorizedStaff } = useAuth();
   const { itemCount, setDrawerOpen } = useCart();
   const { wishlistIds } = useWishlist();
+  const toast = useToast();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -276,7 +278,14 @@ export function StorefrontLayout() {
 
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
+              onClick={() => {
+                if (!isAuthenticated) {
+                  toast.info('Please sign in to view your shopping bag.');
+                  navigate('/login', { state: { from: { pathname: '/cart' } } });
+                  return;
+                }
+                setDrawerOpen(true);
+              }}
               aria-label={`Shopping bag (${itemCount} items)`}
               className="relative h-11 px-3 rounded-lg bg-charcoal border border-gold-border hover:border-gold flex items-center gap-2 text-ivory hover:text-gold-light transition-colors"
             >

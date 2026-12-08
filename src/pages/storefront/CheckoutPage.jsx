@@ -214,6 +214,11 @@ export function CheckoutPage() {
 
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
+    if (!isAuthenticated) {
+      toast.info('Please sign in before placing an order.');
+      navigate('/login', { state: { from: { pathname: '/checkout' } } });
+      return;
+    }
     if (settings?.store_status !== 'open') {
       toast.error('The store is not accepting new orders right now.');
       return;
@@ -291,14 +296,6 @@ export function CheckoutPage() {
             All prices, coupons, delivery fees, and taxes are verified directly by Bite &amp; Bliss servers.
           </p>
         </div>
-        {!isAuthenticated && (
-          <p className="text-xs text-cream">
-            Checking out as Guest •{' '}
-            <Link to="/login" state={{ from: { pathname: '/checkout' } }} className="text-gold-light underline">
-              Sign in for saved addresses
-            </Link>
-          </p>
-        )}
       </div>
 
       {settings?.store_status !== 'open' && (

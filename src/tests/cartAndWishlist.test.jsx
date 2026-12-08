@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '../context/ToastContext';
 import { CartProvider } from '../context/CartContext';
 import { WishlistProvider } from '../context/WishlistContext';
@@ -8,11 +8,9 @@ import { ProductCard } from '../components/storefront/ProductCard';
 import { CartDrawer } from '../components/storefront/CartDrawer';
 import { WishlistPage } from '../pages/storefront/WishlistPage';
 
+const mockUseAuth = vi.fn();
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({
-    isAuthenticated: false,
-    customerProfile: null,
-  }),
+  useAuth: () => mockUseAuth(),
 }));
 
 vi.mock('../context/StoreContext', () => ({
@@ -47,11 +45,14 @@ vi.mock('../services/storefrontService', () => ({
 
 function renderWithProviders(ui) {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/shop']}>
       <ToastProvider>
         <CartProvider>
           <WishlistProvider>
-            {ui}
+            <Routes>
+              <Route path="/login" element={<div>Sign In Required View</div>} />
+              <Route path="*" element={ui} />
+            </Routes>
             <CartDrawer />
           </WishlistProvider>
         </CartProvider>
@@ -63,9 +64,54 @@ function renderWithProviders(ui) {
 describe('ProductCard Like & Add to Bag', () => {
   beforeEach(() => {
     localStorage.clear();
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: false,
+      user: null,
+      customerProfile: null,
+    });
   });
 
-  it('toggles wishlist state and displays toast feedback on Like click', async () => {
+  it('blocks logged-out users from liking or adding to bag and redirects to /login', async () => {
+    const { rerender } = renderWithProviders(<ProductCard product={SAMPLE_PRODUCT} />);
+    const likeBtn = screen.getByRole('button', { name: /save belgian truffle cake to wishlist/i });
+    fireEvent.click(likeBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Sign In Required View')).toBeInTheDocument();
+    });
+    expect(localStorage.getItem('bb_user_wishlist_v1_cust-1')).toBeNull();
+
+    render(
+      <MemoryRouter initialEntries={['/shop']}>
+        <ToastProvider>
+          <CartProvider>
+            <WishlistProvider>
+              <Routes>
+                <Route path="/login" element={<div>Login Gate</div>} />
+                <Route path="*" element={<ProductCard product={SAMPLE_PRODUCT} />} />
+              </Routes>
+              <CartDrawer />
+            </WishlistProvider>
+          </CartProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+    const addBtn = screen.getByRole('button', { name: /add to bag/i });
+    fireEvent.click(addBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Login Gate')).toBeInTheDocument();
+    });
+    expect(screen.queryByRole('dialog', { name: /shopping bag/i })).not.toBeInTheDocument();
+    expect(rerender).toBeDefined();
+  });
+
+  it('toggles wishlist state and displays toast feedback on Like click for authenticated users', async () => {
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'cust-1' },
+      customerProfile: null,
+    });
     renderWithProviders(<ProductCard product={SAMPLE_PRODUCT} />);
     const likeBtn = screen.getByRole('button', { name: /save belgian truffle cake to wishlist/i });
     expect(likeBtn).toHaveAttribute('aria-pressed', 'false');
@@ -75,10 +121,15 @@ describe('ProductCard Like & Add to Bag', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /remove belgian truffle cake from wishlist/i })).toHaveAttribute('aria-pressed', 'true');
     });
-    expect(JSON.parse(localStorage.getItem('bb_guest_wishlist_v1'))).toEqual(['prod-101']);
+    expect(JSON.parse(localStorage.getItem('bb_user_wishlist_v1_cust-1'))).toEqual(['prod-101']);
   });
 
-  it('adds product to bag and opens CartDrawer on Add to Bag click', async () => {
+  it('adds product to bag and opens CartDrawer on Add to Bag click for authenticated users', async () => {
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'cust-1' },
+      customerProfile: null,
+    });
     renderWithProviders(<ProductCard product={SAMPLE_PRODUCT} />);
     const addBtn = screen.getByRole('button', { name: /add to bag/i });
 
@@ -88,11 +139,16 @@ describe('ProductCard Like & Add to Bag', () => {
       expect(screen.getByRole('dialog', { name: /shopping bag/i })).toBeInTheDocument();
     });
     expect(screen.getByText('Estimated Subtotal')).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem('bb_guest_cart_v1'))).toHaveLength(1);
+    expect(JSON.parse(localStorage.getItem('bb_user_cart_v1_cust-1'))).toHaveLength(1);
   });
 
-  it('shows liked product on WishlistPage when falling back to browser storage', async () => {
-    localStorage.setItem('bb_guest_wishlist_v1', JSON.stringify(['prod-101']));
+  it('shows liked product on WishlistPage for authenticated users when using per-user browser storage', async () => {
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'cust-1' },
+      customerProfile: null,
+    });
+    localStorage.setItem('bb_user_wishlist_v1_cust-1', JSON.stringify(['prod-101']));
     renderWithProviders(<WishlistPage />);
 
     await waitFor(() => {

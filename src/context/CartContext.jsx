@@ -10,12 +10,16 @@ import {
 } from '../services/customerService';
 import { computeVariantAndProductPricing, getPrimaryImage, getProductAvailability, roundMoney } from '../utils/pricing';
 
-const GUEST_CART_KEY = 'bb_guest_cart_v1';
+const USER_CART_PREFIX = 'bb_user_cart_v1_';
 const CartContext = createContext(null);
 
 function isMissingPhase2TableError(err) {
   const msg = String(err?.message || '');
   return err?.code === '42P01' || err?.code === 'PGRST205' || msg.includes('Could not find the table') || msg.includes('does not exist');
+}
+
+function getUserCartKey(userId) {
+  return `${USER_CART_PREFIX}${userId || 'auth'}`;
 }
 
 export function buildCustomizationHash(customizations = []) {
@@ -27,9 +31,10 @@ export function buildCustomizationHash(customizations = []) {
   return normalized.join('|');
 }
 
-function readGuestCart() {
+function readUserCart(userId) {
+  if (!userId) return [];
   try {
-    const raw = localStorage.getItem(GUEST_CART_KEY);
+    const raw = localStorage.getItem(getUserCartKey(userId));
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -37,9 +42,10 @@ function readGuestCart() {
   }
 }
 
-function writeGuestCart(items) {
+function writeUserCart(userId, items) {
+  if (!userId) return;
   try {
-    localStorage.setItem(GUEST_CART_KEY, JSON.stringify(items));
+    localStorage.setItem(getUserCartKey(userId), JSON.stringify(items));
   } catch {
     // Ignore storage quota errors
   }
@@ -94,21 +100,36 @@ function hydrateGuestItem(item) {
 }
 
 export function CartProvider({ children }) {
-  const { customerProfile, isAuthenticated } = useAuth();
-  const [items, setItems] = useState(() => readGuestCart().map(hydrateGuestItem));
+  const { user, customerProfile, isAuthenticated } = useAuth();
+  const activeUserKey = isAuthenticated ? user?.id || customerProfile?.id || 'auth' : null;
+  const [items, setItems] = useState([]);
   const [cartId, setCartId] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpenState] = useState(false);
 
-  const loadAuthenticatedCart = useCallback(async (custId) => {
-    if (!custId) return;
+  const setDrawerOpen = useCallback(
+    (open) => {
+      if (open && !isAuthenticated) {
+        setDrawerOpenState(false);
+        return;
+      }
+      setDrawerOpenState(Boolean(open));
+    },
+    [isAuthenticated]
+  );
+
+  const loadAuthenticatedCart = useCallback(async (custId, uKey) => {
+    if (!custId) {
+      setCartId(null);
+      setItems(readUserCart(uKey).map(hydrateGuestItem));
+      return;
+    }
     setLoading(true);
     try {
-      // Merge guest cart safely into DB cart on login
-      const guestItems = readGuestCart();
+      const localItems = readUserCart(uKey);
       const { cartId: dbCartId } = await fetchDbCartItems(custId);
-      if (guestItems.length > 0) {
-        for (const g of guestItems) {
+      if (localItems.length > 0) {
+        for (const g of localItems) {
           await upsertDbCartItem({
             cartId: dbCartId,
             productId: g.product_id,
@@ -118,13 +139,14 @@ export function CartProvider({ children }) {
             quantity: g.quantity,
           });
         }
-        writeGuestCart([]);
+        writeUserCart(uKey, []);
       }
       const fresh = await fetchDbCartItems(custId);
       setCartId(fresh.cartId);
       setItems(fresh.items.map(mapDbRowToCartItem));
     } catch {
-      // Fallback to local items if DB cart tables haven't been migrated yet
+      // Fallback to authenticated user's local bag if DB cart tables haven't been migrated yet
+      setItems(readUserCart(uKey).map(hydrateGuestItem));
     } finally {
       setLoading(false);
     }
@@ -132,23 +154,40 @@ export function CartProvider({ children }) {
 
   useEffect(() => {
     if (isAuthenticated && customerProfile?.id) {
-      loadAuthenticatedCart(customerProfile.id);
-    } else if (!isAuthenticated) {
+      loadAuthenticatedCart(customerProfile.id, activeUserKey);
+    } else if (isAuthenticated) {
       setCartId(null);
-      setItems(readGuestCart().map(hydrateGuestItem));
+      setItems(readUserCart(activeUserKey).map(hydrateGuestItem));
+    } else {
+      setCartId(null);
+      setItems([]);
+      setDrawerOpenState(false);
     }
-  }, [isAuthenticated, customerProfile?.id, loadAuthenticatedCart]);
+  }, [isAuthenticated, customerProfile?.id, activeUserKey, loadAuthenticatedCart]);
 
   const refreshCart = useCallback(async () => {
-    if (isAuthenticated && customerProfile?.id) {
-      await loadAuthenticatedCart(customerProfile.id);
-    } else {
-      setItems(readGuestCart().map(hydrateGuestItem));
+    if (!isAuthenticated) {
+      setItems([]);
+      return;
     }
-  }, [isAuthenticated, customerProfile?.id, loadAuthenticatedCart]);
+    if (customerProfile?.id) {
+      await loadAuthenticatedCart(customerProfile.id, activeUserKey);
+    } else {
+      setItems(readUserCart(activeUserKey).map(hydrateGuestItem));
+    }
+  }, [isAuthenticated, customerProfile?.id, activeUserKey, loadAuthenticatedCart]);
+
+  const requireAuthenticatedCart = useCallback(() => {
+    if (!isAuthenticated) {
+      const err = new Error('Please sign in to add items to your bag or place an order.');
+      err.code = 'AUTH_REQUIRED';
+      throw err;
+    }
+  }, [isAuthenticated]);
 
   const addItem = useCallback(
     async ({ product, variant = null, customizations = [], quantity = 1, openDrawer = true }) => {
+      requireAuthenticatedCart();
       const hash = buildCustomizationHash(customizations);
       const customOptions = product?.product_customization_options || [];
       const customExtra = customizations.reduce((sum, c) => {
@@ -158,7 +197,7 @@ export function CartProvider({ children }) {
         return sum + Number(opt.extra_price || 0);
       }, 0);
 
-      if (isAuthenticated && customerProfile?.id) {
+      if (customerProfile?.id) {
         try {
           let targetCartId = cartId;
           if (!targetCartId) {
@@ -174,7 +213,7 @@ export function CartProvider({ children }) {
             customizationHash: hash,
             quantity,
           });
-          await loadAuthenticatedCart(customerProfile.id);
+          await loadAuthenticatedCart(customerProfile.id, activeUserKey);
           if (openDrawer) setDrawerOpen(true);
           return;
         } catch (err) {
@@ -182,65 +221,67 @@ export function CartProvider({ children }) {
         }
       }
 
-      const current = readGuestCart();
-        const idx = current.findIndex(
-          (i) =>
-            i.product_id === product.id &&
-            (i.variant_id || null) === (variant?.id || null) &&
-            (i.customization_hash || '') === hash
-        );
-        const primaryImage = getPrimaryImage(product);
-        if (idx >= 0) {
-          current[idx] = { ...current[idx], quantity: current[idx].quantity + quantity };
-        } else {
-          current.push({
-            id: `guest-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            product_id: product.id,
-            variant_id: variant?.id || null,
-            quantity,
-            customizations,
-            customization_hash: hash,
-            customization_extra: customExtra,
-            product,
-            variant,
-            name: product.name,
-            slug: product.slug,
-            variant_name: variant?.variant_name || null,
-            image_url: primaryImage?.image_url || null,
-          });
-        }
-        writeGuestCart(current);
-        setItems(current.map(hydrateGuestItem));
+      const current = readUserCart(activeUserKey);
+      const idx = current.findIndex(
+        (i) =>
+          i.product_id === product.id &&
+          (i.variant_id || null) === (variant?.id || null) &&
+          (i.customization_hash || '') === hash
+      );
+      const primaryImage = getPrimaryImage(product);
+      if (idx >= 0) {
+        current[idx] = { ...current[idx], quantity: current[idx].quantity + quantity };
+      } else {
+        current.push({
+          id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          product_id: product.id,
+          variant_id: variant?.id || null,
+          quantity,
+          customizations,
+          customization_hash: hash,
+          customization_extra: customExtra,
+          product,
+          variant,
+          name: product.name,
+          slug: product.slug,
+          variant_name: variant?.variant_name || null,
+          image_url: primaryImage?.image_url || null,
+        });
+      }
+      writeUserCart(activeUserKey, current);
+      setItems(current.map(hydrateGuestItem));
       if (openDrawer) setDrawerOpen(true);
     },
-    [isAuthenticated, customerProfile?.id, cartId, loadAuthenticatedCart]
+    [requireAuthenticatedCart, customerProfile?.id, cartId, activeUserKey, loadAuthenticatedCart, setDrawerOpen]
   );
 
   const updateQuantity = useCallback(
     async (itemId, nextQuantity) => {
-      if (isAuthenticated && customerProfile?.id && cartId && !String(itemId).startsWith('guest-')) {
+      requireAuthenticatedCart();
+      if (customerProfile?.id && cartId && !String(itemId).startsWith('user-')) {
         await updateDbCartItemQuantity(itemId, nextQuantity);
-        await loadAuthenticatedCart(customerProfile.id);
+        await loadAuthenticatedCart(customerProfile.id, activeUserKey);
       } else {
-        const current = readGuestCart();
+        const current = readUserCart(activeUserKey);
         const updated =
           nextQuantity <= 0
             ? current.filter((i) => i.id !== itemId)
             : current.map((i) => (i.id === itemId ? { ...i, quantity: nextQuantity } : i));
-        writeGuestCart(updated);
+        writeUserCart(activeUserKey, updated);
         setItems(updated.map(hydrateGuestItem));
       }
     },
-    [isAuthenticated, customerProfile?.id, cartId, loadAuthenticatedCart]
+    [requireAuthenticatedCart, customerProfile?.id, cartId, activeUserKey, loadAuthenticatedCart]
   );
 
   const changeVariant = useCallback(
     async (itemId, newVariant) => {
-      if (isAuthenticated && customerProfile?.id && cartId && !String(itemId).startsWith('guest-')) {
+      requireAuthenticatedCart();
+      if (customerProfile?.id && cartId && !String(itemId).startsWith('user-')) {
         await updateDbCartItemVariant(itemId, newVariant?.id || null);
-        await loadAuthenticatedCart(customerProfile.id);
+        await loadAuthenticatedCart(customerProfile.id, activeUserKey);
       } else {
-        const current = readGuestCart();
+        const current = readUserCart(activeUserKey);
         const updated = current.map((i) =>
           i.id === itemId
             ? {
@@ -251,34 +292,37 @@ export function CartProvider({ children }) {
               }
             : i
         );
-        writeGuestCart(updated);
+        writeUserCart(activeUserKey, updated);
         setItems(updated.map(hydrateGuestItem));
       }
     },
-    [isAuthenticated, customerProfile?.id, cartId, loadAuthenticatedCart]
+    [requireAuthenticatedCart, customerProfile?.id, cartId, activeUserKey, loadAuthenticatedCart]
   );
 
   const removeItem = useCallback(
     async (itemId) => {
-      if (isAuthenticated && customerProfile?.id && cartId && !String(itemId).startsWith('guest-')) {
+      requireAuthenticatedCart();
+      if (customerProfile?.id && cartId && !String(itemId).startsWith('user-')) {
         await removeDbCartItem(itemId);
-        await loadAuthenticatedCart(customerProfile.id);
+        await loadAuthenticatedCart(customerProfile.id, activeUserKey);
       } else {
-        const updated = readGuestCart().filter((i) => i.id !== itemId);
-        writeGuestCart(updated);
+        const updated = readUserCart(activeUserKey).filter((i) => i.id !== itemId);
+        writeUserCart(activeUserKey, updated);
         setItems(updated.map(hydrateGuestItem));
       }
     },
-    [isAuthenticated, customerProfile?.id, cartId, loadAuthenticatedCart]
+    [requireAuthenticatedCart, customerProfile?.id, cartId, activeUserKey, loadAuthenticatedCart]
   );
 
   const clearCart = useCallback(async () => {
     if (isAuthenticated && cartId) {
       await clearDbCart(cartId).catch(() => {});
     }
-    writeGuestCart([]);
+    if (activeUserKey) {
+      writeUserCart(activeUserKey, []);
+    }
     setItems([]);
-  }, [isAuthenticated, cartId]);
+  }, [isAuthenticated, cartId, activeUserKey]);
 
   const itemCount = useMemo(() => items.reduce((sum, i) => sum + Number(i.quantity || 0), 0), [items]);
   const subtotalEstimate = useMemo(() => roundMoney(items.reduce((sum, i) => sum + Number(i.line_subtotal || 0), 0)), [items]);

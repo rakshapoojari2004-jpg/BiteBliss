@@ -89,10 +89,6 @@ export default function App() {
                     <Route path="/product/:slug" element={<ProductDetailPage />} />
                     <Route path="/search" element={<CatalogPage mode="search" />} />
                     <Route path="/offers" element={<OffersPage />} />
-                    <Route path="/cart" element={<CartPage />} />
-                    <Route path="/wishlist" element={<WishlistPage />} />
-                    <Route path="/checkout" element={<CheckoutPage />} />
-                    <Route path="/order-confirmation" element={<OrderConfirmationPage />} />
                     <Route path="/track-order" element={<TrackOrderPage />} />
                     <Route path="/login" element={<CustomerAuthPage initialMode="login" />} />
                     <Route path="/register" element={<CustomerAuthPage initialMode="register" />} />
@@ -102,6 +98,10 @@ export default function App() {
                     <Route path="/refund-policy" element={<InfoPolicyPage page="refund" />} />
 
                     <Route element={<ProtectedCustomerRoute />}>
+                      <Route path="/cart" element={<CartPage />} />
+                      <Route path="/wishlist" element={<WishlistPage />} />
+                      <Route path="/checkout" element={<CheckoutPage />} />
+                      <Route path="/order-confirmation" element={<OrderConfirmationPage />} />
                       <Route path="/account" element={<AccountLayout />}>
                         <Route index element={<AccountDashboardPage />} />
                         <Route path="profile" element={<AccountProfilePage />} />
