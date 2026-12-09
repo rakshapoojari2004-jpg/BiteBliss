@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
     // Verify gateway is enabled in business_settings
     const { data: settings } = await adminClient
       .from('business_settings')
-      .select('store_name, razorpay_enabled, razorpay_mode, currency_code')
+      .select('store_name, razorpay_enabled, razorpay_mode, razorpay_methods_json, currency_code')
       .eq('singleton_key', 'default')
       .maybeSingle();
 
@@ -223,6 +223,12 @@ Deno.serve(async (req) => {
           contact: custPhone,
         },
         store_name: settings?.store_name || 'Bite & Bliss',
+        enabled_methods: settings?.razorpay_methods_json || {
+          upi: true,
+          card: true,
+          netbanking: true,
+          wallet: false,
+        },
       },
       200,
       req

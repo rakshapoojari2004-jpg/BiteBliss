@@ -172,10 +172,18 @@ CREATE TABLE IF NOT EXISTS public.payments (
   failure_reason TEXT,
   captured_at TIMESTAMPTZ,
   reconciled_at TIMESTAMPTZ,
+  confirmation_email_sent_at TIMESTAMPTZ,
   metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'payments' AND column_name = 'confirmation_email_sent_at') THEN
+    ALTER TABLE public.payments ADD COLUMN confirmation_email_sent_at TIMESTAMPTZ;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.payment_attempts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -339,15 +347,27 @@ DECLARE
   v_buyer_snapshot JSONB;
   v_tax_breakdown JSONB := '[]'::jsonb;
   v_item RECORD;
+  v_cust_profile_id UUID := NULL;
 BEGIN
-  SELECT * INTO v_existing FROM public.invoices WHERE order_id = p_order_id;
-  IF FOUND THEN
-    RETURN v_existing;
-  END IF;
-
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Order not found for invoice issuance';
+  END IF;
+
+  IF v_order.customer_id IS NOT NULL THEN
+    SELECT profile_id INTO v_cust_profile_id FROM public.customers WHERE id = v_order.customer_id;
+  END IF;
+
+  -- Enforce caller authorization when executed via a user JWT (service_role runs with auth.uid() IS NULL)
+  IF auth.uid() IS NOT NULL THEN
+    IF NOT (public.has_permission('orders.manage') OR v_cust_profile_id = auth.uid()) THEN
+      RAISE EXCEPTION 'Forbidden: insufficient permissions to issue invoice for this order';
+    END IF;
+  END IF;
+
+  SELECT * INTO v_existing FROM public.invoices WHERE order_id = p_order_id;
+  IF FOUND THEN
+    RETURN v_existing;
   END IF;
 
   SELECT * INTO v_settings FROM public.business_settings WHERE singleton_key = 'default';
@@ -476,6 +496,16 @@ BEGIN
       v_item.line_total
     );
   END LOOP;
+
+  IF v_cust_profile_id IS NOT NULL THEN
+    INSERT INTO public.notifications (recipient_user_id, title, message, notification_type, entity_type, entity_id)
+    VALUES (
+      v_cust_profile_id,
+      format('Invoice Ready — %s', v_order.order_number),
+      format('Document %s for order %s is now available to view and download.', v_inv_num, v_order.order_number),
+      'invoice', 'invoices', v_inv_id
+    );
+  END IF;
 
   SELECT * INTO v_existing FROM public.invoices WHERE id = v_inv_id;
   RETURN v_existing;
@@ -1103,6 +1133,7 @@ BEGIN
       END IF;
     END IF;
 
+    v_tax_cfg := NULL;
     v_item_tax := 0;
     v_item_tax_json := '[]'::jsonb;
     v_line_after_disc := CASE WHEN v_subtotal > 0 THEN ROUND((v_item ->> 'line_subtotal')::numeric * GREATEST(v_subtotal - v_discount, 0) / v_subtotal, 2) ELSE 0 END;
@@ -1135,6 +1166,8 @@ BEGIN
             'tax_amount', ROUND(v_line_taxable * v_tax_comp.rate_percent / 100.0, 2)
           );
         END LOOP;
+      ELSE
+        v_tax_cfg := NULL;
       END IF;
     END IF;
 
@@ -1147,10 +1180,12 @@ BEGIN
       v_order_id, v_prod.id, v_var.id, v_prod.name, COALESCE(v_var.sku, v_prod.sku), v_prod.hsn_code,
       CASE WHEN v_var.id IS NOT NULL THEN jsonb_build_object('variant_name', v_var.variant_name, 'weight_label', v_var.weight_label, 'flavour', v_var.flavour, 'is_eggless', v_var.is_eggless) ELSE '{}'::jsonb END,
       COALESCE(v_item -> 'customizations', '[]'::jsonb),
-      v_qty, (v_item ->> 'unit_price')::numeric, 0, v_line_taxable, v_item_tax, v_item_tax_json,
-      CASE WHEN COALESCE(v_tax_cfg.pricing_mode, 'exclusive') = 'inclusive'
-        THEN ROUND((v_item ->> 'line_subtotal')::numeric, 2)
-        ELSE ROUND((v_item ->> 'line_subtotal')::numeric + v_item_tax, 2)
+      v_qty, (v_item ->> 'unit_price')::numeric,
+      GREATEST(ROUND((v_item ->> 'line_subtotal')::numeric - v_line_after_disc, 2), 0),
+      v_line_taxable, v_item_tax, v_item_tax_json,
+      CASE WHEN v_tax_cfg.id IS NOT NULL AND COALESCE(v_tax_cfg.pricing_mode, 'exclusive') = 'inclusive'
+        THEN v_line_after_disc
+        ELSE ROUND(v_line_after_disc + v_item_tax, 2)
       END
     );
   END LOOP;
@@ -1189,6 +1224,19 @@ BEGIN
     format('%s placed a %s order of ₹%s.', v_cust_name, v_fulfilment::text, to_char((v_preview ->> 'total_amount')::numeric, 'FM999999990.00')),
     'order', 'orders', v_order_id
   );
+
+  IF auth.uid() IS NOT NULL THEN
+    INSERT INTO public.notifications (recipient_user_id, title, message, notification_type, entity_type, entity_id)
+    VALUES (
+      auth.uid(),
+      format('Order Placed — %s', v_order_number),
+      CASE
+        WHEN v_awaiting_gateway THEN format('Order %s initialized for online payment (₹%s).', v_order_number, to_char((v_preview ->> 'total_amount')::numeric, 'FM999999990.00'))
+        ELSE format('Thank you! Your order %s (₹%s) has been placed.', v_order_number, to_char((v_preview ->> 'total_amount')::numeric, 'FM999999990.00'))
+      END,
+      'order', 'orders', v_order_id
+    );
+  END IF;
 
   RETURN jsonb_build_object(
     'order_id', v_order_id,
@@ -1328,6 +1376,16 @@ BEGIN
     'payment', 'orders', v_order.id
   );
 
+  IF v_payment.user_id IS NOT NULL THEN
+    INSERT INTO public.notifications (recipient_user_id, title, message, notification_type, entity_type, entity_id)
+    VALUES (
+      v_payment.user_id,
+      format('Payment Successful — %s', v_order.order_number),
+      format('Your payment of ₹%s is verified (Ref: %s).', to_char(v_order.total_amount, 'FM999999990.00'), trim(p_razorpay_payment_id)),
+      'payment', 'orders', v_order.id
+    );
+  END IF;
+
   RETURN jsonb_build_object(
     'already_processed', false,
     'order_id', v_order.id,
@@ -1389,6 +1447,16 @@ BEGIN
 
     INSERT INTO public.order_status_history (order_id, from_status, to_status, note)
     VALUES (v_order.id, v_order.order_status, 'payment_failed', left(COALESCE(p_reason, 'Payment failed'), 500));
+  END IF;
+
+  IF v_payment.user_id IS NOT NULL AND v_order.id IS NOT NULL THEN
+    INSERT INTO public.notifications (recipient_user_id, title, message, notification_type, entity_type, entity_id)
+    VALUES (
+      v_payment.user_id,
+      format('Payment Failed — %s', v_order.order_number),
+      left(format('Payment was not completed for order %s: %s. You can safely retry payment from your account.', v_order.order_number, COALESCE(p_reason, 'Payment failed')), 500),
+      'payment', 'orders', v_order.id
+    );
   END IF;
 
   RETURN jsonb_build_object('updated', true, 'order_id', v_order.id, 'order_number', v_order.order_number);
@@ -1468,6 +1536,24 @@ BEGIN
     SET payment_status = v_next_pay_status,
         order_status = CASE WHEN v_next_refund_status = 'full' THEN 'refunded'::public.order_status ELSE v_order.order_status END
     WHERE id = v_order.id;
+
+    INSERT INTO public.notifications (recipient_user_id, title, message, notification_type, entity_type, entity_id)
+    VALUES (
+      NULL,
+      format('Refund %s — %s', initcap(COALESCE(p_refund_status, 'processed')), v_order.order_number),
+      format('Refund of ₹%s recorded for order %s (%s).', to_char(v_refund_amt, 'FM999999990.00'), v_order.order_number, trim(p_razorpay_refund_id)),
+      'payment', 'orders', v_order.id
+    );
+
+    IF v_payment.user_id IS NOT NULL THEN
+      INSERT INTO public.notifications (recipient_user_id, title, message, notification_type, entity_type, entity_id)
+      VALUES (
+        v_payment.user_id,
+        format('Refund Update — %s', v_order.order_number),
+        format('A refund of ₹%s for order %s is %s (Ref: %s).', to_char(v_refund_amt, 'FM999999990.00'), v_order.order_number, COALESCE(p_refund_status, 'processed'), trim(p_razorpay_refund_id)),
+        'payment', 'orders', v_order.id
+      );
+    END IF;
   END IF;
 
   RETURN jsonb_build_object(
@@ -1478,3 +1564,42 @@ BEGIN
   );
 END;
 $$;
+
+-- Atomically claim single confirmation email send across concurrent verify + webhook callbacks
+CREATE OR REPLACE FUNCTION public.claim_order_confirmation_email(p_order_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_updated_id UUID;
+BEGIN
+  UPDATE public.payments
+  SET confirmation_email_sent_at = now()
+  WHERE id = (
+    SELECT id FROM public.payments
+    WHERE order_id = p_order_id
+      AND status = 'paid'
+      AND confirmation_email_sent_at IS NULL
+    ORDER BY created_at DESC
+    LIMIT 1
+  )
+  RETURNING id INTO v_updated_id;
+
+  RETURN v_updated_id IS NOT NULL;
+END;
+$$;
+
+-- Restrict trusted server-only payment RPCs strictly to service_role
+REVOKE ALL ON FUNCTION public.confirm_verified_razorpay_payment(TEXT, TEXT, BIGINT, TEXT, TEXT, TEXT, UUID, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.confirm_verified_razorpay_payment(TEXT, TEXT, BIGINT, TEXT, TEXT, TEXT, UUID, JSONB) TO service_role;
+
+REVOKE ALL ON FUNCTION public.record_failed_razorpay_payment(TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_failed_razorpay_payment(TEXT, TEXT, TEXT) TO service_role;
+
+REVOKE ALL ON FUNCTION public.record_razorpay_refund(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_razorpay_refund(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID) TO service_role;
+
+REVOKE ALL ON FUNCTION public.claim_order_confirmation_email(UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_order_confirmation_email(UUID) TO service_role;

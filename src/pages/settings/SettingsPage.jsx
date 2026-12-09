@@ -19,6 +19,7 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+  const [phase4SqlMissing, setPhase4SqlMissing] = useState(false);
 
   const webhookEndpointUrl = import.meta.env.VITE_SUPABASE_URL
     ? `${String(import.meta.env.VITE_SUPABASE_URL).replace(/\/+$/, '')}/functions/v1/razorpay-webhook`
@@ -34,6 +35,7 @@ export function SettingsPage() {
       ]);
       setTaxConfigs(taxes);
       setSettingsId(data.id);
+      setPhase4SqlMissing(!Object.prototype.hasOwnProperty.call(data || {}, 'razorpay_enabled'));
       const rzpMethods = data.razorpay_methods_json || { upi: true, card: true, netbanking: true, wallet: false };
       setForm({
         store_name: data.store_name || 'Bite & Bliss',
@@ -297,6 +299,19 @@ export function SettingsPage() {
 
       <Card title="Razorpay & Payment Gateway Settings" subtitle="API secrets live in Supabase Edge Function Secrets — never exposed to the browser">
         <div className="space-y-4">
+          {phase4SqlMissing && (
+            <div role="status" className="rounded-xl bg-midnight border border-warning/40 p-3.5 text-xs text-cream space-y-1">
+              <p className="font-semibold text-warning">
+                Supabase Phase 4 Migration Not Run Yet — Live Razorpay Settings Cannot Persist
+              </p>
+              <p className="text-cream/90 leading-relaxed">
+                Run <code className="text-gold-light">database_phase2_migration.sql</code>,{' '}
+                <code className="text-gold-light">database_phase3_migration.sql</code>, and{' '}
+                <code className="text-gold-light">database_phase4_migration.sql</code> in Supabase SQL Editor and
+                deploy the Edge Functions before enabling Live Razorpay below.
+              </p>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Toggle
               id="st-cod"

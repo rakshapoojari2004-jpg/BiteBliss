@@ -1,15 +1,15 @@
 # BUGS, GAPS & ISSUES — Bite & Bliss
 
-**Last updated:** 2026-12-03
+**Last updated:** 2026-12-09
 
 ---
 
 | ID | Category | Description | Impact / Expected vs Actual | Severity | Status |
 |---|---|---|---|---|---|
-| ISS-001 | Environment Blocker (Resolved for Node) | Node.js `v22.23.5` installed; `npm.cmd install` completed (`@supabase/supabase-js@2.120.0`). `git` remains unconfigured on PATH. | Resolved for Node/npm; Git still missing locally. | Low | Partially Resolved |
-| ISS-002 | Path Ampersand Issue | Project folder path `c:\Bite & Bliss` contains `&`, causing `cmd.exe` shim resolution in `npm test` to split at `&` (`'Bliss\node_modules\.bin\' is not recognized`). | Breaks standard `npm test` / `npm run build` via `cmd.exe` shims unless path has no `&`. | Medium | Open |
-| ISS-003 | System Policy Blocker | Windows Application Control policy blocked loading native `.node` binary: `C:\Bite & Bliss\node_modules\@rollup\rollup-win32-x64-msvc\rollup.win32-x64-msvc.node` (`ERR_DLOPEN_FAILED`). | Blocks running `vitest` and `vite build` on this host until Application Control permits signed/trusted dev binaries or builds run in a permitted environment. | High | Blocked (Host Policy) |
-| ISS-004 | Missing Business Data | Product catalogue/prices, suppliers, PIN codes, delivery fees/slots, pickup address, GST registration/GSTIN, FSSAI, legal address, and contact info are not confirmed. | Left unconfigured (`NULL` / empty states) — never invented. | Medium | Open (Owner Input Needed) |
-| ISS-005 | Database Execution (Resolved) | Verified live tables and RPCs exist on `https://qlkpvczseggfrdujaeno.supabase.co`. | Live schema present & RLS active. Ensure first Admin user is bootstrapped via Section 29 SQL. | Low | Resolved |
-| ISS-006 | Reference Gap | Dune Desserts screenshot referenced in `ref/DESIGN.md` is not present in `ref/`. | Non-blocking. | Low | Documented |
-| ISS-007 | Asset Observation | `ref/Bite & Bliss Gold Patisserie Emblem.png` has a white outer background around a dark circular medallion. | Framed inside `rounded-full overflow-hidden border` in `LoginPage.jsx` & `AdminLayout.jsx`. | Low | Mitigated in UI |
+| ISS-001 | Environment Toolchain | Node.js & npm operational (`vitest run` and `vite build` run cleanly); Supabase CLI not installed globally (can run via `npx supabase`). | Local dev, test, and build work cleanly. | Low | Resolved |
+| ISS-002 | Live Migrations Pending | Verified live against `qlkpvczseggfrdujaeno.supabase.co`: `carts`, `staff_tasks`, `payments`, and `payment_webhook_events` return HTTP `404`; `business_settings` lacks Phase 4 columns. | Checkout stays in Demo Payment Mode and `/admin/payments` shows read-only `orders` fallback until owner executes Phase 2 → Phase 3 → Phase 4 SQL in Supabase SQL Editor. | High | Open (Owner SQL Run Needed) |
+| ISS-003 | Edge Functions Undeployed | Verified live via `OPTIONS`: `razorpay-create-order`, `razorpay-verify-payment`, `razorpay-webhook`, `razorpay-admin-actions`, and `admin-provision-staff` return HTTP `404`. | Live Razorpay orders, webhook capture, reconcile, refunds, and staff provisioning await `npx supabase secrets set` and `npx supabase functions deploy`. | High | Open (Owner CLI Deploy Needed) |
+| ISS-004 | Missing Business & GST Data | Legal business name, GST registration confirmation / GSTIN, FSSAI licence, product HSN codes, confirmed GST rates, delivery PIN codes/fees/slots, and transactional email credentials (`RESEND_API_KEY`) remain unconfirmed. | `is_gst_registered` stays `false` (`order_receipt` issued instead of `tax_invoice`); email dispatch stays safely skipped; policy pages show clear placeholders where unconfigured. | Medium | Open (Owner Confirmation Needed) |
+| ISS-005 | Dynamic Backend Outbound IP | Supabase Edge Functions run on distributed serverless infrastructure with dynamic rotating outbound IPs. | Standard Razorpay PG (`Orders`/`Payments`/`Refunds`) works without IP allowlisting; mandatory static IP allowlisting (e.g. RazorpayX) would require a static egress proxy or VPS. | Medium | Documented |
+| ISS-006 | RPC Security & GST Loop Fix | Initial `database_phase4_migration.sql` lacked `REVOKE ALL` on `SECURITY DEFINER` payment RPCs and retained `v_tax_cfg` across loop iterations in `place_customer_order`. | Patched on `2026-12-09`: locked payment RPCs to `service_role`, enforced `issue_order_invoice` permissions, reset `v_tax_cfg` per item, and added atomic email deduplication. | High | Resolved in Code |
+| ISS-007 | Reference Asset Gap | Dune Desserts screenshot referenced in `ref/DESIGN.md` not in `ref/`; emblem PNG white margin mitigated via circular gold border framing. | Non-blocking visual workaround in place. | Low | Mitigated in UI |

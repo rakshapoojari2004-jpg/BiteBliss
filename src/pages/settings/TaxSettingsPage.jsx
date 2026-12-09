@@ -174,6 +174,14 @@ export function TaxSettingsPage() {
 
       <ErrorBanner message={error} onRetry={load} />
 
+      {!loading && rows.length > 0 && !Object.prototype.hasOwnProperty.call(rows[0] || {}, 'pricing_mode') && (
+        <div role="status" className="rounded-xl bg-charcoal border border-warning/40 p-3.5 text-xs text-cream">
+          <strong className="text-warning">Phase 4 Tax Columns Pending:</strong> Execute{' '}
+          <code className="text-gold-light">database_phase4_migration.sql</code> in Supabase SQL Editor to persist
+          inclusive/exclusive pricing modes and GST rate percentages.
+        </div>
+      )}
+
       <DataTable
         columns={columns}
         rows={rows}

@@ -344,6 +344,17 @@ export function AccountOrderDetailPage() {
                 {order.payment_method} ({String(order.payment_status).replace(/_/g, ' ')})
               </p>
             </div>
+            {(order.shipment_reference || order.tracking_url) && (
+              <div>
+                <p className="text-xs text-taupe">Dispatch / Shipment Info</p>
+                {order.shipment_reference && <p className="text-ivory">Ref: {order.shipment_reference}</p>}
+                {order.tracking_url && (
+                  <a href={order.tracking_url} target="_blank" rel="noreferrer" className="text-xs text-gold-light underline">
+                    Open Tracking Link
+                  </a>
+                )}
+              </div>
+            )}
             {order.delivery_address_snapshot && (
               <div className="pt-3 border-t border-gold-border/50 text-xs text-cream space-y-0.5">
                 <p className="text-taupe mb-1">Address / Pickup Snapshot:</p>

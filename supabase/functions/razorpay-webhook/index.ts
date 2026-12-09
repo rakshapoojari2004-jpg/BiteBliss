@@ -31,7 +31,12 @@ Deno.serve(async (req) => {
       webhookSecret,
     });
 
-    const payload = JSON.parse(rawBody || '{}');
+    let payload: Record<string, any> = {};
+    try {
+      payload = JSON.parse(rawBody || '{}');
+    } catch {
+      payload = {};
+    }
     const eventType = String(payload.event || 'unknown');
     const paymentEntity = payload?.payload?.payment?.entity || null;
     const orderEntity = payload?.payload?.order?.entity || null;
@@ -58,6 +63,10 @@ Deno.serve(async (req) => {
         { onConflict: 'event_id' }
       );
       return jsonResponse({ error: 'Invalid webhook signature' }, 401, req);
+    }
+
+    if (!payload || !payload.event) {
+      return jsonResponse({ error: 'Malformed webhook payload' }, 400, req);
     }
 
     // Idempotency check
@@ -99,16 +108,36 @@ Deno.serve(async (req) => {
           });
           if (confErr) throw confErr;
 
-          if (!confirmed?.already_processed && confirmed?.customer_email) {
-            const appUrl = (Deno.env.get('APP_URL') || Deno.env.get('VITE_APP_URL') || 'https://bitebliss-tawny.vercel.app').replace(/\/+$/, '');
-            await sendTransactionalOrderEmail({
-              adminClient,
-              toEmail: confirmed.customer_email,
-              subject: `Order Confirmed — ${confirmed.order_number} | Bite & Bliss`,
-              html: `<p>Dear ${confirmed.customer_name || 'Guest'},</p><p>Your payment for order <strong>${confirmed.order_number}</strong> (₹${Number(confirmed.total_amount || 0).toFixed(2)}) is confirmed.</p><p><a href="${appUrl}/account/orders/${confirmed.order_id}">View your order</a></p>`,
+          if (confirmed?.customer_email && confirmed?.order_id) {
+            const { data: claimedEmail } = await adminClient.rpc('claim_order_confirmation_email', {
+              p_order_id: confirmed.order_id,
             });
+            if (claimedEmail) {
+              const appUrl = (Deno.env.get('APP_URL') || Deno.env.get('VITE_APP_URL') || 'https://bitebliss-tawny.vercel.app').replace(/\/+$/, '');
+              await sendTransactionalOrderEmail({
+                adminClient,
+                toEmail: confirmed.customer_email,
+                subject: `Order Confirmed — ${confirmed.order_number} | Bite & Bliss`,
+                html: `<p>Dear ${confirmed.customer_name || 'Guest'},</p><p>Your payment for order <strong>${confirmed.order_number}</strong> (₹${Number(confirmed.total_amount || 0).toFixed(2)}) is confirmed.</p><p><a href="${appUrl}/account/orders/${confirmed.order_id}">View your order</a></p>`,
+              });
+            }
           }
         }
+      } else if (eventType === 'payment.authorized' && paymentEntity?.order_id && paymentEntity?.id) {
+        await adminClient
+          .from('payments')
+          .update({
+            razorpay_payment_id: String(paymentEntity.id),
+            method: String(paymentEntity.method || 'razorpay'),
+            status: 'authorized',
+          })
+          .eq('razorpay_order_id', String(paymentEntity.order_id))
+          .neq('status', 'paid');
+        await adminClient
+          .from('payment_attempts')
+          .update({ razorpay_payment_id: String(paymentEntity.id), status: 'authorized' })
+          .eq('razorpay_order_id', String(paymentEntity.order_id))
+          .in('status', ['created', 'pending']);
       } else if (eventType === 'payment.failed' && paymentEntity?.order_id) {
         await adminClient.rpc('record_failed_razorpay_payment', {
           p_razorpay_order_id: String(paymentEntity.order_id),

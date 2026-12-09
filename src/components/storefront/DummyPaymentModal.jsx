@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, CreditCard, Landmark, ShieldCheck, Smartphone, XCircle } from 'lucide-react';
 import { Button, Modal, StatusBadge } from '../common/UI';
 import { FormField, Input } from '../forms/FormControls';
@@ -17,6 +17,12 @@ export function DummyPaymentModal({ open, amount, symbol = '₹', customerName, 
   const [bankName, setBankName] = useState('HDFC Bank');
   const [processing, setProcessing] = useState(false);
   const [simError, setSimError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setSimError('');
+    }
+  }, [open]);
 
   const handleConfirm = async () => {
     setSimError('');
@@ -45,7 +51,7 @@ export function DummyPaymentModal({ open, amount, symbol = '₹', customerName, 
   };
 
   const handleSimulateFailure = () => {
-    setSimError('Simulated payment declined. Retry or switch to Cash on Delivery.');
+    setSimError("Simulated decline triggered (Demo Mode test). Click 'Pay (Demo)' to test a successful order, or Cancel to choose Cash on Delivery.");
   };
 
   return (

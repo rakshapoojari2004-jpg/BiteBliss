@@ -3,10 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CreditCard, FileText } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { fetchOrderDetail, updateOrderAdminNotes, updateOrderStatus } from '../../services/commerceService';
+import { fetchOrderDetail, updateOrderAdminNotes, updateOrderStatus, updateOrderTracking } from '../../services/commerceService';
 import { issueOrderInvoice, openPrintableInvoiceWindow } from '../../services/invoiceService';
 import { Button, Card, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../components/common/UI';
-import { FormField, Select, Textarea } from '../../components/forms/FormControls';
+import { FormField, Input, Select, Textarea } from '../../components/forms/FormControls';
 import { formatCurrency, formatDate, formatDateTime, getErrorMessage } from '../../utils/formatters';
 import { getAllowedNextStatuses, ORDER_STATUS_META, PAYMENT_STATUS_META } from '../../utils/orderTransitions';
 
@@ -23,6 +23,8 @@ export function OrderDetailPage() {
   const [nextStatus, setNextStatus] = useState('');
   const [statusNote, setStatusNote] = useState('');
   const [adminNotes, setAdminNotes] = useState('');
+  const [shipmentRef, setShipmentRef] = useState('');
+  const [trackingUrl, setTrackingUrl] = useState('');
   const [updating, setUpdating] = useState(false);
   const [issuingInvoice, setIssuingInvoice] = useState(false);
 
@@ -33,6 +35,8 @@ export function OrderDetailPage() {
       const data = await fetchOrderDetail(id);
       setOrder(data);
       setAdminNotes(data.admin_notes || '');
+      setShipmentRef(data.shipment_reference || '');
+      setTrackingUrl(data.tracking_url || '');
       const allowed = getAllowedNextStatuses(data.order_status, data.fulfilment_type);
       setNextStatus(allowed[0] || '');
     } catch (err) {
@@ -68,6 +72,16 @@ export function OrderDetailPage() {
       toast.success('Admin notes saved.');
     } catch (err) {
       toast.error(getErrorMessage(err));
+    }
+  };
+
+  const handleSaveTracking = async () => {
+    try {
+      await updateOrderTracking(id, { shipmentReference: shipmentRef, trackingUrl });
+      toast.success('Shipment tracking updated.');
+      load();
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Run database_phase4_migration.sql before saving shipment tracking fields.'));
     }
   };
 
@@ -358,6 +372,29 @@ export function OrderDetailPage() {
                 </FormField>
                 <Button variant="secondary" size="sm" onClick={handleSaveNotes}>
                   Save Internal Notes
+                </Button>
+              </div>
+
+              <div className="mt-5 pt-4 border-t border-gold-border/50 space-y-2.5">
+                <FormField label="Shipment Reference (Optional)" htmlFor="ord-ship-ref">
+                  <Input
+                    id="ord-ship-ref"
+                    value={shipmentRef}
+                    onChange={(e) => setShipmentRef(e.target.value)}
+                    placeholder="Optional dispatch / rider reference"
+                  />
+                </FormField>
+                <FormField label="Tracking URL (Optional)" htmlFor="ord-track-url">
+                  <Input
+                    id="ord-track-url"
+                    type="url"
+                    value={trackingUrl}
+                    onChange={(e) => setTrackingUrl(e.target.value)}
+                    placeholder="https://..."
+                  />
+                </FormField>
+                <Button variant="secondary" size="sm" onClick={handleSaveTracking}>
+                  Save Tracking Info
                 </Button>
               </div>
             </Card>

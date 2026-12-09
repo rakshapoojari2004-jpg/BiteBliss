@@ -1,10 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { calculateGstDisplayBreakdown } from '../utils/pricing';
+import { calculateGstDisplayBreakdown, GST_RATE_OPTIONS } from '../utils/pricing';
 import { buildEstimatedCheckoutPreview } from '../services/checkoutService';
-import { buildPrintableInvoiceDocument } from '../services/invoiceService';
-import { fetchAdminPaymentLedger } from '../services/paymentService';
+import { buildPrintableInvoiceDocument, issueOrderInvoice } from '../services/invoiceService';
+import {
+  fetchAdminPaymentLedger,
+  initiateAdminRefund,
+  verifyRazorpayPayment,
+} from '../services/paymentService';
 import { requireSupabase } from '../services/supabaseClient';
 import { buildAppUrl } from '../utils/appUrl';
+import { ORDER_STATUS_META, ORDER_TRANSITIONS, PAYMENT_STATUS_META } from '../utils/orderTransitions';
+import {
+  hmacSha256Hex,
+  verifyCheckoutSignature,
+  verifyWebhookSignature,
+} from '../../supabase/functions/_shared/razorpay.ts';
 
 vi.mock('../services/supabaseClient', () => ({
   isSupabaseConfigured: true,
@@ -210,5 +220,196 @@ describe('Phase 4 printable invoice snapshot & canonical domain links', () => {
     expect(ledger.rows[0].provider).toBe('cod');
     expect(ledger.rows[0].status).toBe('cod_pending');
     expect(ledger.rows[0].order.order_number).toBe('BB-20261208-0001');
+  });
+});
+
+describe('Phase 4 GST rate presets (0/5/12/18/28%), shipping tax & tax invoices', () => {
+  it('supports all GST presets (0, 5, 12, 18, 28) with deterministic rounding', () => {
+    expect(GST_RATE_OPTIONS).toEqual([0, 5, 12, 18, 28]);
+    for (const rate of GST_RATE_OPTIONS) {
+      const cfg = {
+        id: `tax-${rate}`,
+        is_active: true,
+        tax_type: 'gst',
+        pricing_mode: 'exclusive',
+        tax_components: [
+          { component_type: 'CGST', rate_percent: rate / 2, is_active: true },
+          { component_type: 'SGST', rate_percent: rate / 2, is_active: true },
+          { component_type: 'IGST', rate_percent: rate, is_active: true },
+        ],
+      };
+      const res = calculateGstDisplayBreakdown(333, cfg, true, {
+        sellerState: 'Karnataka',
+        buyerState: 'Karnataka',
+      });
+      expect(res.totalTax).toBe(Math.round(((333 * (rate / 2)) / 100) * 100) / 100 * 2);
+    }
+  });
+
+  it('calculates shipping tax cleanly when shipping_taxable is enabled', async () => {
+    const shipCfg = {
+      id: 'tax-ship-18',
+      is_active: true,
+      tax_type: 'gst',
+      tax_components: [
+        { component_type: 'CGST', rate_percent: 9, is_active: true },
+        { component_type: 'SGST', rate_percent: 9, is_active: true },
+        { component_type: 'IGST', rate_percent: 18, is_active: true },
+      ],
+    };
+
+    const preview = await buildEstimatedCheckoutPreview({
+      items: [{ product_id: 'p1', quantity: 1, unit_price: 500 }],
+      fulfilmentType: 'delivery',
+      deliveryState: 'Karnataka',
+      businessSettings: {
+        delivery_enabled: true,
+        default_delivery_charge: 100,
+        shipping_taxable: true,
+        is_gst_registered: true,
+        registered_state: 'Karnataka',
+      },
+      shippingTaxConfig: shipCfg,
+    });
+
+    expect(preview.delivery_charge).toBe(100);
+    expect(preview.shipping_tax_amount).toBe(18);
+    expect(preview.tax_amount).toBe(18);
+    expect(preview.total_amount).toBe(618);
+  });
+
+  it('renders a Tax Invoice with GSTIN & tax breakdown only when GST registered', () => {
+    const html = buildPrintableInvoiceDocument(
+      {
+        invoice_number: 'BB-INV-20261209-00002',
+        invoice_type: 'tax_invoice',
+        issued_at: '2026-12-09T10:00:00Z',
+        seller_gstin_snapshot: '29ABCDE1234F1Z5',
+        supply_type: 'intra_state',
+        seller_snapshot: {
+          legal_business_name: 'Bite & Bliss Patisserie',
+          is_gst_registered: true,
+          gstin: '29ABCDE1234F1Z5',
+        },
+        buyer_snapshot: { name: 'Riya', fulfilment_type: 'delivery' },
+        subtotal_amount: 1000,
+        discount_amount: 100,
+        delivery_charge: 50,
+        shipping_tax_amount: 9,
+        tax_amount: 54,
+        tax_breakdown_json: [
+          { component_type: 'CGST', rate_percent: 2.5, tax_amount: 22.5 },
+          { component_type: 'SGST', rate_percent: 2.5, tax_amount: 22.5 },
+        ],
+        total_amount: 1004,
+        payment_method_snapshot: 'razorpay',
+        payment_reference_snapshot: 'pay_Rzp123',
+        payment_status_snapshot: 'paid',
+        invoice_items: [],
+      },
+      { id: 'ord-2', order_number: 'BB-20261209-0002' }
+    );
+
+    expect(html).toContain('TAX INVOICE');
+    expect(html).toContain('29ABCDE1234F1Z5');
+    expect(html).toContain('CGST (2.5%)');
+    expect(html).toContain('Shipping Tax');
+  });
+});
+
+describe('Phase 4 payment signature verification, statuses & RBAC security', () => {
+  it('verifies valid Razorpay checkout and webhook HMAC-SHA256 signatures and rejects tampered payloads', async () => {
+    const keySecret = 'rzp_test_secret_12345';
+    const orderId = 'order_RzpTest01';
+    const paymentId = 'pay_RzpTest01';
+    const validSig = await hmacSha256Hex(keySecret, `${orderId}|${paymentId}`);
+
+    expect(
+      await verifyCheckoutSignature({
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: validSig,
+        keySecret,
+      })
+    ).toBe(true);
+
+    expect(
+      await verifyCheckoutSignature({
+        razorpayOrderId: orderId,
+        razorpayPaymentId: 'pay_Tampered99',
+        razorpaySignature: validSig,
+        keySecret,
+      })
+    ).toBe(false);
+
+    const webhookSecret = 'whsec_test_999';
+    const rawBody = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: paymentId } } } });
+    const whSig = await hmacSha256Hex(webhookSecret, rawBody);
+
+    expect(await verifyWebhookSignature({ rawBody, signature: whSig, webhookSecret })).toBe(true);
+    expect(
+      await verifyWebhookSignature({ rawBody: `${rawBody} `, signature: whSig, webhookSecret })
+    ).toBe(false);
+  });
+
+  it('covers all required payment & order refund/retry state transitions', () => {
+    for (const status of [
+      'pending',
+      'authorized',
+      'paid',
+      'failed',
+      'cancelled',
+      'refund_pending',
+      'partially_refunded',
+      'refunded',
+      'cod_pending',
+      'cod_collected',
+    ]) {
+      expect(PAYMENT_STATUS_META[status]).toBeDefined();
+    }
+    expect(ORDER_STATUS_META.payment_pending).toBeDefined();
+    expect(ORDER_TRANSITIONS.payment_failed).toContain('payment_pending');
+    expect(ORDER_TRANSITIONS.completed).toContain('refund_pending');
+    expect(ORDER_TRANSITIONS.refund_pending).toContain('refunded');
+  });
+
+  it('surfaces backend verification, refund authorization, and duplicate invoice rejections cleanly', async () => {
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({ data: { error: 'Invalid payment signature' }, error: null }),
+      },
+    });
+    await expect(
+      verifyRazorpayPayment({
+        orderId: 'ord-1',
+        razorpayOrderId: 'order_1',
+        razorpayPaymentId: 'pay_1',
+        razorpaySignature: 'bad_sig',
+      })
+    ).rejects.toThrow('Invalid payment signature');
+
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({
+          data: { error: 'Forbidden: orders.manage permission required' },
+          error: null,
+        }),
+      },
+    });
+    await expect(
+      initiateAdminRefund({ paymentId: 'pay-row-1', amount: 100, reason: 'Unauthorized attempt' })
+    ).rejects.toThrow('orders.manage');
+
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({ data: null, error: { message: 'Not deployed' } }),
+      },
+      rpc: vi.fn().mockResolvedValue({
+        data: { id: 'inv-1', invoice_number: 'BB-INV-20261209-00001' },
+        error: null,
+      }),
+    });
+    const inv = await issueOrderInvoice({ orderId: 'ord-1' });
+    expect(inv.invoice_number).toBe('BB-INV-20261209-00001');
   });
 });

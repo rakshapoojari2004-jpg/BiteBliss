@@ -1,23 +1,70 @@
 # DEPLOYMENT & SUPABASE MANUAL SETUP GUIDE — Bite & Bliss
 
-**Last updated:** 2026-12-03  
-**Status:** Development / Supabase Connected (`qlkpvczseggfrdujaeno.supabase.co`)
+**Last updated:** 2026-12-09  
+**Production Frontend URL (`VITE_APP_URL`):** `https://bitebliss-tawny.vercel.app`  
+**Supabase Project:** `https://qlkpvczseggfrdujaeno.supabase.co`
 
 ---
 
-## 1. Local Prerequisites & Environment
-1. Node.js `v22.23.5` installed; `npm` dependencies installed (`@supabase/supabase-js@2.120.0`).
-2. `.env` configured (never committed to Git):
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY` (or legacy `VITE_SUPABASE_ANON_KEY`)
-   - **NEVER** put `SUPABASE_SERVICE_ROLE_KEY` in `.env` or frontend code.
+## 1. Environment Variables Separation
 
-## 2. Supabase Checklist
-1. **SQL Setup (`database_setup.sql`):** Verified live tables & RPCs exist on `qlkpvczseggfrdujaeno.supabase.co`.
-2. **First Admin User (If Not Done Yet):**
-   - Go to **Authentication → Users → Add user** and create your admin email + password.
-   - Run the Section 29 bootstrap SQL snippet from `database_setup.sql` in SQL Editor with your admin email to assign the `admin` role.
-3. **Password Recovery Redirects (Dashboard-Only):**
-   - Go to **Authentication → URL Configuration**, set Site URL (e.g., `http://localhost:5173`), and add `http://localhost:5173/login` to Redirect URLs.
-4. **Storage Buckets Check:**
-   - Confirm `product-images`, `category-images`, `brand-assets`, `banner-images` (public) and `custom-cake-uploads` (private) appear in **Storage**.
+- **Frontend / Vercel (`VITE_*` — public keys only; NEVER place secrets here):**
+  - `VITE_SUPABASE_URL=https://qlkpvczseggfrdujaeno.supabase.co`
+  - `VITE_SUPABASE_PUBLISHABLE_KEY=<supabase_publishable_or_anon_key>`
+  - `VITE_APP_URL=https://bitebliss-tawny.vercel.app`
+- **Supabase Edge Functions Secrets (`npx supabase secrets set` — server-only):**
+  - `APP_URL=https://bitebliss-tawny.vercel.app`
+  - `RAZORPAY_KEY_ID=<rzp_test_or_live_key_id>`
+  - `RAZORPAY_KEY_SECRET=<razorpay_key_secret>`
+  - `RAZORPAY_WEBHOOK_SECRET=<razorpay_webhook_secret>`
+  - Optional Email: `RESEND_API_KEY=<resend_api_key>`, `EMAIL_FROM=<verified_sender_email>`
+
+---
+
+## 2. Database Migration Order (Supabase Dashboard → SQL Editor)
+Execute additive SQL files in strict sequence on `qlkpvczseggfrdujaeno`:
+1. `database_setup.sql` *(Already applied on live Supabase)*
+2. `database_public_homepage_fix.sql` *(Already applied on live Supabase)*
+3. `database_phase2_migration.sql` *(Pending — run first)*
+4. `database_phase3_migration.sql` *(Pending — run second)*
+5. `database_phase4_migration.sql` *(Pending — run third)*
+
+---
+
+## 3. Supabase Edge Functions Deployment
+```bash
+npx supabase login
+npx supabase link --project-ref qlkpvczseggfrdujaeno
+npx supabase secrets set \
+  APP_URL="https://bitebliss-tawny.vercel.app" \
+  RAZORPAY_KEY_ID="rzp_test_or_live_key_id" \
+  RAZORPAY_KEY_SECRET="your_razorpay_key_secret" \
+  RAZORPAY_WEBHOOK_SECRET="your_razorpay_webhook_secret"
+
+npx supabase functions deploy razorpay-create-order
+npx supabase functions deploy razorpay-verify-payment
+npx supabase functions deploy razorpay-webhook --no-verify-jwt
+npx supabase functions deploy razorpay-admin-actions
+npx supabase functions deploy admin-provision-staff
+```
+
+---
+
+## 4. Supabase Auth & Storage Checklists
+1. **Authentication → URL Configuration**:
+   - **Site URL:** `https://bitebliss-tawny.vercel.app`
+   - **Additional Redirect URLs:**
+     - `https://bitebliss-tawny.vercel.app/login`
+     - `https://bitebliss-tawny.vercel.app/register`
+     - `https://bitebliss-tawny.vercel.app/staff/login`
+     - `https://bitebliss-tawny.vercel.app/admin/login`
+     - `http://localhost:5173/login` *(local dev only)*
+2. **Storage Buckets**: Confirm `product-images`, `category-images`, `brand-assets`, `banner-images` (public) and `custom-cake-uploads` (private).
+
+---
+
+## 5. Razorpay Dashboard & Admin Activation
+1. Add **Webhook URL**: `https://qlkpvczseggfrdujaeno.supabase.co/functions/v1/razorpay-webhook` with matching `RAZORPAY_WEBHOOK_SECRET`, subscribed to `payment.captured`, `order.paid`, `payment.failed`, `refund.created`, and `refund.processed`.
+2. Add **Website Allowlist**: `https://bitebliss-tawny.vercel.app` *(do not configure static server IP whitelisting for default Supabase Edge Functions, as their outbound IPs are dynamic)*.
+3. Open `https://bitebliss-tawny.vercel.app/admin/settings` → verify Test Mode (`rzp_test_*`) first, confirm checkout/webhook/refund flow, then switch to Live keys.
+4. Keep `Business is GST Registered` disabled (`is_gst_registered = false`) until official legal details, GSTIN, Registered State, product HSN codes, and GST rates are confirmed.

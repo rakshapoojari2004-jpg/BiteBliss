@@ -123,6 +123,28 @@ export async function updateOrderAdminNotes(orderId, adminNotes) {
   return data;
 }
 
+export async function updateOrderTracking(orderId, { shipmentReference = '', trackingUrl = '' }) {
+  const payload = {
+    shipment_reference: shipmentReference.trim() || null,
+    tracking_url: trackingUrl.trim() || null,
+  };
+  if (String(orderId || '').startsWith('demo-')) {
+    const updated = updateDemoOrderRecord(orderId, payload);
+    if (!updated) throw new Error('Order not found.');
+    return updated;
+  }
+
+  const client = requireSupabase();
+  const { data, error } = await client
+    .from('orders')
+    .update(payload)
+    .eq('id', orderId)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
 // ---- CUSTOMERS ----
 export async function fetchCustomers(search = '') {
   const client = requireSupabase();

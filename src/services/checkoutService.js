@@ -25,6 +25,7 @@ export async function buildEstimatedCheckoutPreview({
   couponCode = null,
   deliveryZones = [],
   businessSettings = null,
+  shippingTaxConfig = null,
 } = {}) {
   if (!items || items.length === 0) {
     return {
@@ -170,6 +171,7 @@ export async function buildEstimatedCheckoutPreview({
   }
 
   let taxAmount = 0;
+  let shippingTaxAmount = 0;
   let exclusiveTaxAddition = 0;
   const taxBreakdownMap = new Map();
   let supplyType = 'none';
@@ -189,6 +191,33 @@ export async function buildEstimatedCheckoutPreview({
           const key = `${comp.component_type}-${comp.rate_percent}`;
           const existing = taxBreakdownMap.get(key) || {
             component_type: comp.component_type,
+            rate_percent: comp.rate_percent,
+            tax_amount: 0,
+          };
+          existing.tax_amount = roundMoney(existing.tax_amount + comp.tax_amount);
+          taxBreakdownMap.set(key, existing);
+        }
+      }
+    }
+
+    const resolvedShippingTaxCfg = shippingTaxConfig || businessSettings?.shipping_tax_configuration || null;
+    if (businessSettings?.shipping_taxable && deliveryCharge > 0 && resolvedShippingTaxCfg) {
+      const shipGst = calculateGstDisplayBreakdown(deliveryCharge, resolvedShippingTaxCfg, true, {
+        sellerState,
+        buyerState: deliveryState,
+        pricingMode: 'exclusive',
+      });
+      if (shipGst.applicable) {
+        shippingTaxAmount = shipGst.totalTax;
+        taxAmount = roundMoney(taxAmount + shippingTaxAmount);
+        exclusiveTaxAddition = roundMoney(exclusiveTaxAddition + shippingTaxAmount);
+        if (supplyType === 'none') {
+          supplyType = shipGst.supplyType || supplyType;
+        }
+        for (const comp of shipGst.components) {
+          const key = `Shipping ${comp.component_type}-${comp.rate_percent}`;
+          const existing = taxBreakdownMap.get(key) || {
+            component_type: `Shipping ${comp.component_type}`,
             rate_percent: comp.rate_percent,
             tax_amount: 0,
           };
@@ -220,7 +249,7 @@ export async function buildEstimatedCheckoutPreview({
         }
       : null,
     delivery_charge: deliveryCharge,
-    shipping_tax_amount: 0,
+    shipping_tax_amount: shippingTaxAmount,
     supply_type: supplyType,
     tax_applicable: Boolean(businessSettings?.is_gst_registered) && taxAmount > 0,
     tax_amount: taxAmount,

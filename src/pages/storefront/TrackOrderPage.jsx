@@ -119,6 +119,17 @@ export function TrackOrderPage() {
               <span>Order Total</span>
               <span className="tabular-nums">{formatCurrency(order.total_amount, symbol)}</span>
             </div>
+            {(order.shipment_reference || order.tracking_url) && (
+              <div className="pt-3 border-t border-gold-border/50 space-y-1 text-xs">
+                <p className="uppercase tracking-wider text-taupe">Dispatch Information</p>
+                {order.shipment_reference && <p className="text-ivory">Shipment Ref: {order.shipment_reference}</p>}
+                {order.tracking_url && (
+                  <a href={order.tracking_url} target="_blank" rel="noreferrer" className="text-gold-light underline">
+                    Track Shipment
+                  </a>
+                )}
+              </div>
+            )}
             {(order.order_status_history || []).length > 0 && (
               <div className="pt-3 border-t border-gold-border/50 space-y-2">
                 <p className="text-xs uppercase tracking-wider text-taupe">Status History</p>

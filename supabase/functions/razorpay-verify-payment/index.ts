@@ -167,15 +167,20 @@ Deno.serve(async (req) => {
 
     if (confErr) throw confErr;
 
-    // 5. Post-commit best-effort confirmation email (outside DB lock)
-    if (!confirmed?.already_processed && confirmed?.customer_email) {
-      const appUrl = (Deno.env.get('APP_URL') || Deno.env.get('VITE_APP_URL') || 'https://bitebliss-tawny.vercel.app').replace(/\/+$/, '');
-      await sendTransactionalOrderEmail({
-        adminClient,
-        toEmail: confirmed.customer_email,
-        subject: `Order Confirmed — ${confirmed.order_number} | Bite & Bliss`,
-        html: `<p>Dear ${confirmed.customer_name || 'Guest'},</p><p>Thank you! Your payment for order <strong>${confirmed.order_number}</strong> (₹${Number(confirmed.total_amount || 0).toFixed(2)}) has been verified.</p><p>Reference: ${razorpayPaymentId}${confirmed.invoice_number ? ` • Invoice: ${confirmed.invoice_number}` : ''}</p><p><a href="${appUrl}/account/orders/${confirmed.order_id}">View your order &amp; receipt</a></p>`,
+    // 5. Post-commit best-effort confirmation email (outside DB lock, deduplicated atomically)
+    if (confirmed?.customer_email && confirmed?.order_id) {
+      const { data: claimedEmail } = await adminClient.rpc('claim_order_confirmation_email', {
+        p_order_id: confirmed.order_id,
       });
+      if (claimedEmail) {
+        const appUrl = (Deno.env.get('APP_URL') || Deno.env.get('VITE_APP_URL') || 'https://bitebliss-tawny.vercel.app').replace(/\/+$/, '');
+        await sendTransactionalOrderEmail({
+          adminClient,
+          toEmail: confirmed.customer_email,
+          subject: `Order Confirmed — ${confirmed.order_number} | Bite & Bliss`,
+          html: `<p>Dear ${confirmed.customer_name || 'Guest'},</p><p>Thank you! Your payment for order <strong>${confirmed.order_number}</strong> (₹${Number(confirmed.total_amount || 0).toFixed(2)}) has been verified.</p><p>Reference: ${razorpayPaymentId}${confirmed.invoice_number ? ` • Invoice: ${confirmed.invoice_number}` : ''}</p><p><a href="${appUrl}/account/orders/${confirmed.order_id}">View your order &amp; receipt</a></p>`,
+        });
+      }
     }
 
     return jsonResponse({ verified: true, ...confirmed }, 200, req);
