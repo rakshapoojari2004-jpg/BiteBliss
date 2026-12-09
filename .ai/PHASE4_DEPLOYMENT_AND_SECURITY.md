@@ -19,9 +19,9 @@ Never place secrets inside `VITE_*` variables or `.env` frontend configs. Set se
 ```bash
 supabase secrets set \
   APP_URL="https://bitebliss-tawny.vercel.app" \
-  RAZORPAY_KEY_ID="rzp_test_or_live_key_id" \
-  RAZORPAY_KEY_SECRET="your_razorpay_key_secret" \
-  RAZORPAY_WEBHOOK_SECRET="your_razorpay_webhook_secret" \
+  RAZORPAY_KEY_ID="rzp_test_your_test_key_id" \
+  RAZORPAY_KEY_SECRET="your_razorpay_test_key_secret" \
+  RAZORPAY_WEBHOOK_SECRET="your_razorpay_test_webhook_secret" \
   RESEND_API_KEY="optional_resend_api_key" \
   EMAIL_FROM="orders@your-domain.com"
 ```
@@ -43,7 +43,7 @@ supabase functions deploy admin-provision-staff
 1. **Webhook URL:** `https://qlkpvczseggfrdujaeno.supabase.co/functions/v1/razorpay-webhook`
 2. **Webhook Secret:** Match `RAZORPAY_WEBHOOK_SECRET` set in Supabase Edge Function secrets.
 3. **Subscribed Events:** `payment.captured`, `order.paid`, `payment.failed`, `refund.created`, `refund.processed`.
-4. **Admin Activation:** In `/admin/settings` -> **Razorpay & Payment Gateway Settings**, enable **Live Razorpay Gateway** (`test` or `live` mode), set your Public Key ID (`rzp_test_...` / `rzp_live_...`), configure allowed methods, and save.
+4. **Admin Activation (TEST MODE Locked):** In `/admin/settings` -> **Razorpay & Payment Gateway Settings**, confirm `Razorpay Mode: TEST`, keep **Enable Razorpay Online Payment (TEST MODE)** active, enter your Test Key ID (`rzp_test_...`), and save. Live keys (`rzp_live_*`) remain blocked until explicitly approved.
 
 ---
 

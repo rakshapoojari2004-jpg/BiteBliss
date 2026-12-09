@@ -87,7 +87,7 @@ export function OrderConfirmationPage() {
           </div>
         </div>
 
-        {result.guest_lookup_token && (!isAuthenticated || result.isDemoOrder) && (
+        {result.guest_lookup_token && !isAuthenticated && (
           <div className="rounded-xl bg-raised border border-gold/40 p-4 text-left space-y-2 text-xs">
             <p className="font-semibold text-gold-light">Save Your Order Tracking Token</p>
             <p className="text-cream">Use your Order Number and this secure token on the Track Order page anytime:</p>
@@ -114,7 +114,7 @@ export function OrderConfirmationPage() {
                 <PackageCheck className="w-4 h-4" /> View Order in Operations
               </Button>
             </Link>
-          ) : isAuthenticated && !result.isDemoOrder && result.order_id ? (
+          ) : isAuthenticated && result.order_id ? (
             <Link to={`/account/orders/${result.order_id}`}>
               <Button>
                 <PackageCheck className="w-4 h-4" /> View &amp; Track Order

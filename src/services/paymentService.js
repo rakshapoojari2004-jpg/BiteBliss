@@ -38,6 +38,9 @@ export async function createRazorpayOrder(payload) {
   if (data?.error) {
     throw new Error(data.error);
   }
+  if (String(data?.key_id || '').startsWith('rzp_live_')) {
+    throw new Error('Live Razorpay credentials are blocked. Only Razorpay TEST MODE keys are permitted.');
+  }
   return data;
 }
 
@@ -82,6 +85,13 @@ export async function reportRazorpayFailure({ orderId, razorpayOrderId, reason }
   return data;
 }
 
+function isLegacyDemoPayment(row) {
+  const payId = String(row?.razorpay_payment_id || '').toUpperCase();
+  const ordId = String(row?.razorpay_order_id || '').toUpperCase();
+  const orderNum = String(row?.order?.order_number || '').toUpperCase();
+  return payId.startsWith('DEMO-') || ordId.startsWith('DEMO-') || orderNum.startsWith('BB-DEMO-');
+}
+
 export async function fetchOrderPayments(orderId) {
   const client = requireSupabase();
   const { data, error } = await client
@@ -95,7 +105,7 @@ export async function fetchOrderPayments(orderId) {
     }
     throw error;
   }
-  return data || [];
+  return (data || []).filter((row) => !isLegacyDemoPayment(row));
 }
 
 export async function fetchAdminPaymentLedger({
@@ -142,7 +152,9 @@ export async function fetchAdminPaymentLedger({
       const { data: orderRows, error: orderErr } = await orderQuery;
       if (orderErr) throw orderErr;
 
-      let mapped = (orderRows || []).map((o) => ({
+      let mapped = (orderRows || [])
+        .filter((o) => !String(o.order_number || '').toUpperCase().startsWith('BB-DEMO-'))
+        .map((o) => ({
         id: `order-fallback-${o.id}`,
         order_id: o.id,
         provider: o.payment_method || 'cod',
@@ -185,7 +197,7 @@ export async function fetchAdminPaymentLedger({
     throw error;
   }
 
-  let rows = data || [];
+  let rows = (data || []).filter((row) => !isLegacyDemoPayment(row));
   if (search.trim()) {
     const q = search.trim().toLowerCase();
     rows = rows.filter((p) => {

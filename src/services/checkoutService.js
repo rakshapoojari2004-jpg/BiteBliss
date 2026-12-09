@@ -611,6 +611,10 @@ export function findDemoOrderRecord(orderNumber, lookupToken) {
 }
 
 async function placeDirectPhase1Order(client, payload, preview, userId) {
+  if (payload.payment_method === 'razorpay' || payload.demo_payment_reference) {
+    throw new Error('Online payments via Razorpay require server-side verification.');
+  }
+
   const safePreview =
     preview ||
     (await buildEstimatedCheckoutPreview({
@@ -760,9 +764,7 @@ async function placeDirectPhase1Order(client, payload, preview, userId) {
   }
 
   const orderNumber = generateOrderNumber('BB');
-  const isDemoPaid = payload.payment_method === 'razorpay' && Boolean(payload.demo_payment_reference);
-  const paymentStatus =
-    payload.payment_method === 'cod' ? 'cod_pending' : isDemoPaid ? 'paid' : 'pending';
+  const paymentStatus = 'cod_pending';
 
   const { data: orderRow, error: orderErr } = await client
     .from('orders')
@@ -788,13 +790,11 @@ async function placeDirectPhase1Order(client, payload, preview, userId) {
       tax_amount: Number(safePreview.tax_amount || 0),
       total_amount: Number(safePreview.total_amount || 0),
       currency_code: 'INR',
-      payment_method: payload.payment_method || 'cod',
+      payment_method: 'cod',
       payment_status: paymentStatus,
       order_status: 'placed',
       customer_notes: payload.customer_notes || null,
-      admin_notes: isDemoPaid
-        ? `Demo online payment (${payload.demo_payment_channel || 'online'}): ${payload.demo_payment_reference}`
-        : null,
+      admin_notes: null,
       ...(idemSupported && idemKey ? { idempotency_key: idemKey } : {}),
     })
     .select()
@@ -841,9 +841,7 @@ async function placeDirectPhase1Order(client, payload, preview, userId) {
     order_id: orderRow.id,
     from_status: null,
     to_status: 'placed',
-    note: isDemoPaid
-      ? `Order placed via storefront (Demo payment ref: ${payload.demo_payment_reference})`
-      : 'Order placed via storefront',
+    note: 'Order placed via storefront (Cash on Delivery)',
     changed_by: userId || null,
   });
 
@@ -867,7 +865,7 @@ async function placeDirectPhase1Order(client, payload, preview, userId) {
     total_amount: orderRow.total_amount,
     order_status: orderRow.order_status,
     payment_status: orderRow.payment_status,
-    payment_reference: payload.demo_payment_reference || null,
+    payment_reference: null,
     created_at: orderRow.created_at,
     isDirectPhase1Order: true,
   };
@@ -877,26 +875,29 @@ export async function placeCustomerOrder(
   payload,
   { preview = null, userId = null, allowDemoFallback = false } = {}
 ) {
+  if (payload?.demo_payment_reference || payload?.demo_payment_channel) {
+    throw new Error('Demo payment submissions are disabled. Use verified Razorpay Checkout or Cash on Delivery.');
+  }
+
+  if (payload?.payment_method === 'razorpay' && !payload?.awaiting_gateway_payment) {
+    throw new Error('Online Razorpay orders must be created and verified through the server Edge Function.');
+  }
+
   const client = requireSupabase();
   const { data, error } = await client.rpc('place_customer_order', {
     p_payload: payload,
   });
   if (!error) {
-    return {
-      ...data,
-      payment_reference: payload.demo_payment_reference || null,
-    };
+    return data;
   }
 
   if (!isMissingDatabaseObjectError(error)) {
     throw error;
   }
 
-  // Fallback 1: Live database insert when Phase 2 order RPC is not installed yet.
-  // Runs for signed-in users and for guest checkouts that provide an email so the
-  // order/customer records can be persisted whenever table RLS permits it.
+  // Fallback 1: Live database insert for COD orders when Phase 2 order RPC is not installed yet.
   const hasDirectIdentity = Boolean(userId || (payload.customer_email && String(payload.customer_email).trim()));
-  if (typeof client.from === 'function' && hasDirectIdentity) {
+  if (payload?.payment_method !== 'razorpay' && typeof client.from === 'function' && hasDirectIdentity) {
     try {
       return await placeDirectPhase1Order(client, payload, preview, userId);
     } catch (directErr) {
@@ -906,15 +907,17 @@ export async function placeCustomerOrder(
     }
   }
 
-  if (!allowDemoFallback) {
+  if (!allowDemoFallback || payload?.payment_method === 'razorpay') {
     const wrapped = new Error(
-      'Online order placement requires running database_phase2_migration.sql in Supabase Dashboard → SQL Editor.'
+      payload?.payment_method === 'razorpay'
+        ? 'Razorpay checkout requires running database_phase2_migration.sql and database_phase4_migration.sql in Supabase SQL Editor.'
+        : 'Online order placement requires running database_phase2_migration.sql in Supabase Dashboard → SQL Editor.'
     );
     wrapped.isMissingMigration = true;
     throw wrapped;
   }
 
-  // Fallback 2: Simulated Dummy Order & Dummy Payment confirmation stored locally for testing
+  // Fallback 2 (COD-only resilience for local unit tests when DB RPC is unavailable)
   const demoCustomer = upsertDemoCustomerFromOrder({
     fullName: payload.customer_name,
     email: payload.customer_email || null,
@@ -923,11 +926,8 @@ export async function placeCustomerOrder(
     deliveryAddress: payload.fulfilment_type === 'delivery' ? payload.delivery_address : null,
   });
 
-  const orderNumber = generateOrderNumber('BB-DEMO');
-  const lookupToken = `DEMO-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
-  const isDemoPaid = payload.payment_method === 'razorpay' && Boolean(payload.demo_payment_reference);
-  const paymentStatus =
-    payload.payment_method === 'cod' ? 'cod_pending' : isDemoPaid ? 'paid' : 'pending';
+  const orderNumber = generateOrderNumber('BB-LOCAL');
+  const lookupToken = `LOCAL-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
   const nowIso = new Date().toISOString();
   const demoId = `demo-${Date.now()}`;
 
@@ -953,9 +953,9 @@ export async function placeCustomerOrder(
     tax_amount: Number(preview?.tax_amount || 0),
     total_amount: Number(preview?.total_amount || 0),
     order_status: 'placed',
-    payment_method: payload.payment_method || 'cod',
-    payment_status: paymentStatus,
-    payment_reference: payload.demo_payment_reference || null,
+    payment_method: 'cod',
+    payment_status: 'cod_pending',
+    payment_reference: null,
     created_at: nowIso,
     updated_at: nowIso,
     order_items: (preview?.items || []).map((i, idx) => ({
@@ -971,13 +971,10 @@ export async function placeCustomerOrder(
         id: 'demo-hist-1',
         from_status: null,
         to_status: 'placed',
-        note: isDemoPaid
-          ? `Simulated demo order with dummy payment (${payload.demo_payment_reference})`
-          : 'Simulated demo order (Cash on Delivery)',
+        note: 'Cash on Delivery order recorded',
         created_at: nowIso,
       },
     ],
-    isDemoOrder: true,
   };
 
   saveDemoOrderRecord(demoOrder);

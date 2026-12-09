@@ -26,7 +26,14 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Supabase server environment variables are missing' }, 500, req);
     }
     if (!razorpayKeyId || !razorpayKeySecret) {
-      return jsonResponse({ error: 'Razorpay gateway secrets are not configured on the server' }, 503, req);
+      return jsonResponse({ error: 'Razorpay TEST MODE secrets are not configured on the server' }, 503, req);
+    }
+    if (!razorpayKeyId.startsWith('rzp_test_')) {
+      return jsonResponse(
+        { error: 'Razorpay is locked to TEST MODE. Live credentials (non-rzp_test_*) are blocked.' },
+        403,
+        req
+      );
     }
 
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
@@ -50,7 +57,14 @@ Deno.serve(async (req) => {
       .maybeSingle();
 
     if (settings && settings.razorpay_enabled === false) {
-      return jsonResponse({ error: 'Online payments via Razorpay are currently disabled.' }, 400, req);
+      return jsonResponse({ error: 'Online payments via Razorpay are currently disabled in Admin Settings.' }, 400, req);
+    }
+    if (settings?.razorpay_mode === 'live') {
+      return jsonResponse(
+        { error: 'Live payment mode is locked out. Application must remain in Razorpay TEST MODE.' },
+        403,
+        req
+      );
     }
 
     let orderId = '';

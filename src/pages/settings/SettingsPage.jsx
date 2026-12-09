@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { fetchBusinessSettings, fetchTaxConfigurations, updateBusinessSettings } from '../../services/operationsService';
 import { deleteBucketImage, uploadBucketImage } from '../../services/storageService';
-import { Button, Card, ErrorBanner, LoadingState } from '../../components/common/UI';
+import { Button, Card, ErrorBanner, LoadingState, StatusBadge } from '../../components/common/UI';
 import { FormField, ImageUploadButton, Input, Select, Textarea, Toggle } from '../../components/forms/FormControls';
 import { getErrorMessage } from '../../utils/formatters';
 
@@ -75,8 +75,8 @@ export function SettingsPage() {
         default_cutoff_hours: data.default_cutoff_hours ?? 2,
         coupons_stackable: Boolean(data.coupons_stackable),
         cod_enabled: data.cod_enabled !== false,
-        razorpay_enabled: Boolean(data.razorpay_enabled),
-        razorpay_mode: data.razorpay_mode || 'test',
+        razorpay_enabled: data.razorpay_enabled !== false,
+        razorpay_mode: 'test',
         razorpay_key_id: data.razorpay_key_id || '',
         rzp_upi: rzpMethods.upi !== false,
         rzp_card: rzpMethods.card !== false,
@@ -127,6 +127,10 @@ export function SettingsPage() {
       toast.error('Enter your confirmed GSTIN or disable GST registered toggle.');
       return;
     }
+    if (form.razorpay_key_id.trim().startsWith('rzp_live_')) {
+      toast.error('Live Razorpay keys (rzp_live_*) are not permitted. Enter a Test Mode Key ID (rzp_test_*).');
+      return;
+    }
     setSaving(true);
     try {
       const saved = await updateBusinessSettings(settingsId, {
@@ -171,7 +175,7 @@ export function SettingsPage() {
         coupons_stackable: Boolean(form.coupons_stackable),
         cod_enabled: Boolean(form.cod_enabled),
         razorpay_enabled: Boolean(form.razorpay_enabled),
-        razorpay_mode: form.razorpay_mode || 'test',
+        razorpay_mode: 'test',
         razorpay_key_id: form.razorpay_key_id.trim() || null,
         razorpay_methods_json: {
           upi: Boolean(form.rzp_upi),
@@ -297,18 +301,22 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      <Card title="Razorpay & Payment Gateway Settings" subtitle="API secrets live in Supabase Edge Function Secrets — never exposed to the browser">
+      <Card
+        title="Razorpay & Payment Gateway Settings"
+        subtitle="API secrets live in Supabase Edge Function Secrets — never exposed to the browser"
+        action={<StatusBadge tone="gold">Razorpay Mode: TEST</StatusBadge>}
+      >
         <div className="space-y-4">
           {phase4SqlMissing && (
             <div role="status" className="rounded-xl bg-midnight border border-warning/40 p-3.5 text-xs text-cream space-y-1">
               <p className="font-semibold text-warning">
-                Supabase Phase 4 Migration Not Run Yet — Live Razorpay Settings Cannot Persist
+                Supabase Phase 4 Migration Not Run Yet — Razorpay Settings Cannot Persist
               </p>
               <p className="text-cream/90 leading-relaxed">
                 Run <code className="text-gold-light">database_phase2_migration.sql</code>,{' '}
                 <code className="text-gold-light">database_phase3_migration.sql</code>, and{' '}
                 <code className="text-gold-light">database_phase4_migration.sql</code> in Supabase SQL Editor and
-                deploy the Edge Functions before enabling Live Razorpay below.
+                deploy the Edge Functions before saving Razorpay TEST MODE settings below.
               </p>
             </div>
           )}
@@ -323,8 +331,8 @@ export function SettingsPage() {
             />
             <Toggle
               id="st-rzp-en"
-              label="Enable Live Razorpay Gateway"
-              description="When disabled, storefront runs in safe Demo Payment mode."
+              label="Enable Razorpay Online Payment (TEST MODE)"
+              description="Processes online checkout exclusively through Razorpay TEST MODE (rzp_test_*)."
               checked={form.razorpay_enabled}
               onChange={(v) => setForm((f) => ({ ...f, razorpay_enabled: v }))}
               disabled={!canManage}
@@ -332,11 +340,8 @@ export function SettingsPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <FormField label="Razorpay Environment" htmlFor="st-rzp-mode">
-              <Select id="st-rzp-mode" value={form.razorpay_mode} onChange={(e) => setForm((f) => ({ ...f, razorpay_mode: e.target.value }))} disabled={!canManage}>
-                <option value="test">Test Mode (rzp_test_*)</option>
-                <option value="live">Live Production Mode (rzp_live_*)</option>
-              </Select>
+            <FormField label="Razorpay Environment (Locked)" htmlFor="st-rzp-mode" hint="Live payments remain blocked until explicitly authorized">
+              <Input id="st-rzp-mode" value="Razorpay Mode: TEST (rzp_test_*)" disabled />
             </FormField>
             <FormField label="Public Key ID (Optional Display)" htmlFor="st-rzp-key">
               <Input id="st-rzp-key" value={form.razorpay_key_id} onChange={(e) => setForm((f) => ({ ...f, razorpay_key_id: e.target.value }))} disabled={!canManage} placeholder="rzp_test_..." />

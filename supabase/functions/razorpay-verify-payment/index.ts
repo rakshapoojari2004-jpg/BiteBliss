@@ -26,6 +26,13 @@ Deno.serve(async (req) => {
     if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey || !razorpayKeyId || !razorpayKeySecret) {
       return jsonResponse({ error: 'Server payment verification configuration is incomplete' }, 500, req);
     }
+    if (!razorpayKeyId.startsWith('rzp_test_')) {
+      return jsonResponse(
+        { error: 'Razorpay is locked to TEST MODE. Live credentials (non-rzp_test_*) are blocked.' },
+        403,
+        req
+      );
+    }
 
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },

@@ -164,7 +164,7 @@ describe('checkout fallback & error handling', () => {
     });
   });
 
-  it('creates a demo order with dummy payment confirmation and supports lookup when allowDemoFallback is enabled', async () => {
+  it('blocks client demo_payment_reference & unverified razorpay placement while supporting COD local lookup', async () => {
     supabaseClientModule.requireSupabase.mockReturnValue({
       rpc: vi.fn().mockResolvedValue({
         data: null,
@@ -172,12 +172,30 @@ describe('checkout fallback & error handling', () => {
       }),
     });
 
-    const res = await placeCustomerOrder(
-      {
+    await expect(
+      placeCustomerOrder({
         customer_name: 'Ananya Sharma',
         customer_phone: '+91 98765 43210',
         payment_method: 'razorpay',
         demo_payment_reference: 'DEMO-UPI-123456-ABCDEF',
+        items: [{ product_id: 'p1', quantity: 1 }],
+      })
+    ).rejects.toThrow(/Demo payment submissions are disabled/i);
+
+    await expect(
+      placeCustomerOrder({
+        customer_name: 'Ananya Sharma',
+        customer_phone: '+91 98765 43210',
+        payment_method: 'razorpay',
+        items: [{ product_id: 'p1', quantity: 1 }],
+      })
+    ).rejects.toThrow(/server Edge Function/i);
+
+    const res = await placeCustomerOrder(
+      {
+        customer_name: 'Ananya Sharma',
+        customer_phone: '+91 98765 43210',
+        payment_method: 'cod',
         items: [{ product_id: 'p1', quantity: 1 }],
       },
       {
@@ -193,10 +211,9 @@ describe('checkout fallback & error handling', () => {
       }
     );
 
-    expect(res.isDemoOrder).toBe(true);
-    expect(res.payment_status).toBe('paid');
-    expect(res.payment_reference).toBe('DEMO-UPI-123456-ABCDEF');
-    expect(res.order_number).toMatch(/^BB-DEMO-/);
+    expect(res.payment_status).toBe('cod_pending');
+    expect(res.payment_reference).toBeNull();
+    expect(res.order_number).toMatch(/^BB-LOCAL-/);
 
     const found = findDemoOrderRecord(res.order_number, res.guest_lookup_token);
     expect(found).not.toBeNull();
@@ -416,8 +433,7 @@ describe('customer order history & address fallback', () => {
           state: 'Maharashtra',
           postal_code: '400001',
         },
-        payment_method: 'razorpay',
-        demo_payment_reference: 'DEMO-UPI-999999-XYZ',
+        payment_method: 'cod',
         items: [{ product_id: 'p1', quantity: 2 }],
       },
       {

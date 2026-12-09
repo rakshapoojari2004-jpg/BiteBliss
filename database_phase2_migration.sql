@@ -774,7 +774,6 @@ DECLARE
   v_cust_phone TEXT := trim(COALESCE(p_payload ->> 'customer_phone', ''));
   v_fulfilment public.fulfilment_type := COALESCE((p_payload ->> 'fulfilment_type')::public.fulfilment_type, 'delivery');
   v_payment_method public.payment_method_type := COALESCE((p_payload ->> 'payment_method')::public.payment_method_type, 'cod');
-  v_demo_payment_ref TEXT := NULLIF(trim(COALESCE(p_payload ->> 'demo_payment_reference', '')), '');
   v_address JSONB := p_payload -> 'delivery_address';
   v_postal_code TEXT := trim(COALESCE(p_payload -> 'delivery_address' ->> 'postal_code', ''));
   v_slot_id UUID := NULLIF(p_payload ->> 'delivery_slot_id', '')::uuid;
@@ -827,9 +826,9 @@ BEGIN
     RAISE EXCEPTION 'Bite & Bliss is not accepting new orders at the moment (store status: %).', v_settings.store_status;
   END IF;
 
-  -- 3. Online payment / Demo gateway handling
-  IF v_payment_method = 'razorpay' AND v_demo_payment_ref IS NULL THEN
-    RAISE EXCEPTION 'Please complete the online payment confirmation before placing the order.';
+  -- 3. Online payment enforcement (requires verified gateway confirmation RPC)
+  IF v_payment_method = 'razorpay' THEN
+    RAISE EXCEPTION 'Online payments via Razorpay must be initialized and verified through the server payment gateway.';
   END IF;
 
   -- 4. Resolve or create customer record (works for customers, staff, admin & guests)
@@ -1004,7 +1003,6 @@ BEGIN
     v_payment_method,
     CASE
       WHEN v_payment_method = 'cod' THEN 'cod_pending'::public.payment_status_type
-      WHEN v_payment_method = 'razorpay' AND v_demo_payment_ref IS NOT NULL THEN 'paid'::public.payment_status_type
       ELSE 'pending'::public.payment_status_type
     END,
     'placed'::public.order_status,
@@ -1141,7 +1139,6 @@ BEGIN
     'order_status', 'placed',
     'payment_status', CASE
       WHEN v_payment_method = 'cod' THEN 'cod_pending'
-      WHEN v_payment_method = 'razorpay' AND v_demo_payment_ref IS NOT NULL THEN 'paid'
       ELSE 'pending'
     END,
     'created_at', now()

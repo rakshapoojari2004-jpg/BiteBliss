@@ -3,6 +3,7 @@ import { calculateGstDisplayBreakdown, GST_RATE_OPTIONS } from '../utils/pricing
 import { buildEstimatedCheckoutPreview } from '../services/checkoutService';
 import { buildPrintableInvoiceDocument, issueOrderInvoice } from '../services/invoiceService';
 import {
+  createRazorpayOrder,
   fetchAdminPaymentLedger,
   initiateAdminRefund,
   verifyRazorpayPayment,
@@ -411,5 +412,76 @@ describe('Phase 4 payment signature verification, statuses & RBAC security', () 
     });
     const inv = await issueOrderInvoice({ orderId: 'ord-1' });
     expect(inv.invoice_number).toBe('BB-INV-20261209-00001');
+  });
+
+  it('enforces Razorpay TEST MODE (blocks rzp_live_*) and filters legacy DEMO- records from Admin Payments', async () => {
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({
+          data: { key_id: 'rzp_live_blocked123', razorpay_order_id: 'order_1', amount: 50000 },
+          error: null,
+        }),
+      },
+    });
+    await expect(createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] })).rejects.toThrow(
+      /Live Razorpay credentials are blocked/i
+    );
+
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({
+          data: {
+            key_id: 'rzp_test_valid123',
+            razorpay_order_id: 'order_test_1',
+            order_id: 'ord-1',
+            amount: 50000,
+          },
+          error: null,
+        }),
+      },
+    });
+    const ok = await createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] });
+    expect(ok.key_id).toBe('rzp_test_valid123');
+
+    const chain = (result) => {
+      const b = {
+        select: () => b,
+        order: () => b,
+        eq: () => b,
+        gte: () => b,
+        lte: () => b,
+        then: (resolve) => resolve(result),
+      };
+      return b;
+    };
+    requireSupabase.mockReturnValueOnce({
+      from: () =>
+        chain({
+          data: [
+            {
+              id: 'pay-legacy-demo',
+              provider: 'razorpay',
+              razorpay_payment_id: 'DEMO-UPI-123',
+              amount: 400,
+              status: 'paid',
+              order: { order_number: 'BB-DEMO-1' },
+            },
+            {
+              id: 'pay-real-rzp',
+              provider: 'razorpay',
+              razorpay_order_id: 'order_test_99',
+              razorpay_payment_id: 'pay_test_99',
+              amount: 650,
+              status: 'paid',
+              order: { order_number: 'BB-20261209-9999' },
+            },
+          ],
+          error: null,
+        }),
+    });
+
+    const ledger = await fetchAdminPaymentLedger();
+    expect(ledger.missingPaymentsMigration).toBe(false);
+    expect(ledger.rows.map((r) => r.id)).toEqual(['pay-real-rzp']);
   });
 });

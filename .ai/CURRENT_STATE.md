@@ -6,11 +6,10 @@
 ---
 
 ## Exact Last Completed Task
-Completed Step 8 audit, hardening, and verification across Phase 4:
-- Hardened `database_phase4_migration.sql` (`REVOKE ALL ... FROM PUBLIC, anon, authenticated; GRANT EXECUTE ... TO service_role` on server payment RPCs; authorization guard on `issue_order_invoice`; fixed per-item `v_tax_cfg` reset & proportional item discount in `place_customer_order`; added atomic `claim_order_confirmation_email` and customer-targeted notifications for order placed, payment success, payment failure, refund update, and invoice ready).
-- Hardened Edge Functions (`razorpay-create-order`, `razorpay-verify-payment`, `razorpay-webhook`) for malformed-body signature logging, `payment.authorized` handling, enabled method metadata, and duplicate-email prevention.
-- Completed client shipping-tax preview fallback (`checkoutService.js`), optional Shipment Reference / Tracking URL support (`commerceService.js`, `OrderDetailPage.jsx`, `AccountOrderDetailPage.jsx`, `TrackOrderPage.jsx`), and Phase 4 SQL notice on `TaxSettingsPage.jsx` and `SettingsPage.jsx`.
-- Expanded automated Vitest tests in `src/tests/phase4PaymentsAndGst.test.js` and updated `.ai/` documentation (`PHASE4_IMPLEMENTATION.md`, `BUGS_AND_ISSUES.md`, `DECISIONS.md`, `DEPLOYMENT.md`, `PROGRESS.md`, `CURRENT_STATE.md`).
+Removed the old demo/dummy payment system (`DummyPaymentModal.jsx`, client `demo_payment_reference` bypasses, and simulated `paid` fallback) and locked Bite & Bliss strictly to **Razorpay TEST MODE** (`rzp_test_*` keys enforced across frontend Settings/Checkout, `paymentService.js`, and Edge Functions) alongside optional Cash on Delivery (COD):
+- Deleted `src/components/storefront/DummyPaymentModal.jsx` and stripped `demo_payment_reference` / `v_demo_payment_ref` from `CheckoutPage.jsx`, `checkoutService.js`, `OrderConfirmationPage.jsx`, `database_phase2_migration.sql`, and `database_phase4_migration.sql`.
+- Enforced `Razorpay Mode: TEST` badge/lock in `SettingsPage.jsx`, `CheckoutPage.jsx`, `razorpay-create-order`, `razorpay-verify-payment`, and `razorpay-admin-actions` (`rzp_live_*` credentials explicitly blocked).
+- Filtered legacy `DEMO-` entries from active Admin `/admin/payments` queries while keeping genuine historical records intact.
 
 ## Exact Next Action (Owner Deployment Steps)
 1. Execute `database_phase2_migration.sql` → `database_phase3_migration.sql` → `database_phase4_migration.sql` in Supabase Dashboard → SQL Editor (`qlkpvczseggfrdujaeno.supabase.co`).

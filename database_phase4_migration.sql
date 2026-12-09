@@ -42,7 +42,7 @@ BEGIN
     ALTER TABLE public.business_settings ADD COLUMN cod_enabled BOOLEAN NOT NULL DEFAULT true;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'business_settings' AND column_name = 'razorpay_enabled') THEN
-    ALTER TABLE public.business_settings ADD COLUMN razorpay_enabled BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE public.business_settings ADD COLUMN razorpay_enabled BOOLEAN NOT NULL DEFAULT true;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'business_settings' AND column_name = 'razorpay_mode') THEN
     ALTER TABLE public.business_settings ADD COLUMN razorpay_mode TEXT NOT NULL DEFAULT 'test' CHECK (razorpay_mode IN ('test', 'live'));
@@ -916,7 +916,6 @@ DECLARE
   v_fulfilment public.fulfilment_type := COALESCE((p_payload ->> 'fulfilment_type')::public.fulfilment_type, 'delivery');
   v_payment_method public.payment_method_type := COALESCE((p_payload ->> 'payment_method')::public.payment_method_type, 'cod');
   v_awaiting_gateway BOOLEAN := COALESCE((p_payload ->> 'awaiting_gateway_payment')::boolean, false);
-  v_demo_payment_ref TEXT := NULLIF(trim(COALESCE(p_payload ->> 'demo_payment_reference', '')), '');
   v_address JSONB := p_payload -> 'delivery_address';
   v_postal_code TEXT := trim(COALESCE(p_payload -> 'delivery_address' ->> 'postal_code', ''));
   v_delivery_state TEXT := trim(COALESCE(p_payload -> 'delivery_address' ->> 'state', ''));
@@ -978,7 +977,7 @@ BEGIN
   END IF;
 
   -- Never trust client-claimed Razorpay success if not verified server-side
-  IF v_payment_method = 'razorpay' AND NOT v_awaiting_gateway AND v_demo_payment_ref IS NULL THEN
+  IF v_payment_method = 'razorpay' AND NOT v_awaiting_gateway THEN
     RAISE EXCEPTION 'Please initialize Razorpay payment through the server checkout flow.';
   END IF;
 

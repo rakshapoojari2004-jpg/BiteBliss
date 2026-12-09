@@ -49,7 +49,14 @@ Deno.serve(async (req) => {
     }
 
     if (!razorpayKeyId || !razorpayKeySecret) {
-      return jsonResponse({ error: 'Razorpay API secrets are not configured on the server' }, 503, req);
+      return jsonResponse({ error: 'Razorpay TEST MODE API secrets are not configured on the server' }, 503, req);
+    }
+    if (!razorpayKeyId.startsWith('rzp_test_')) {
+      return jsonResponse(
+        { error: 'Razorpay is locked to TEST MODE. Live credentials (non-rzp_test_*) are blocked.' },
+        403,
+        req
+      );
     }
 
     if (action === 'reconcile_payment') {

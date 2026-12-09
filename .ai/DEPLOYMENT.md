@@ -14,9 +14,9 @@
   - `VITE_APP_URL=https://bitebliss-tawny.vercel.app`
 - **Supabase Edge Functions Secrets (`npx supabase secrets set` — server-only):**
   - `APP_URL=https://bitebliss-tawny.vercel.app`
-  - `RAZORPAY_KEY_ID=<rzp_test_or_live_key_id>`
-  - `RAZORPAY_KEY_SECRET=<razorpay_key_secret>`
-  - `RAZORPAY_WEBHOOK_SECRET=<razorpay_webhook_secret>`
+  - `RAZORPAY_KEY_ID=<rzp_test_key_id>` *(TEST MODE only — `rzp_live_*` blocked)*
+  - `RAZORPAY_KEY_SECRET=<razorpay_test_key_secret>`
+  - `RAZORPAY_WEBHOOK_SECRET=<razorpay_test_webhook_secret>`
   - Optional Email: `RESEND_API_KEY=<resend_api_key>`, `EMAIL_FROM=<verified_sender_email>`
 
 ---
@@ -37,9 +37,9 @@ npx supabase login
 npx supabase link --project-ref qlkpvczseggfrdujaeno
 npx supabase secrets set \
   APP_URL="https://bitebliss-tawny.vercel.app" \
-  RAZORPAY_KEY_ID="rzp_test_or_live_key_id" \
-  RAZORPAY_KEY_SECRET="your_razorpay_key_secret" \
-  RAZORPAY_WEBHOOK_SECRET="your_razorpay_webhook_secret"
+  RAZORPAY_KEY_ID="rzp_test_your_test_key_id" \
+  RAZORPAY_KEY_SECRET="your_razorpay_test_key_secret" \
+  RAZORPAY_WEBHOOK_SECRET="your_razorpay_test_webhook_secret"
 
 npx supabase functions deploy razorpay-create-order
 npx supabase functions deploy razorpay-verify-payment

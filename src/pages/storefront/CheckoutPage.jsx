@@ -16,7 +16,6 @@ import { fetchMyAddresses } from '../../services/customerService';
 import { fetchPublicDeliveryConfig } from '../../services/storefrontService';
 import { Button, Card, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../components/common/UI';
 import { FormField, Input, Select, Textarea } from '../../components/forms/FormControls';
-import { DummyPaymentModal } from '../../components/storefront/DummyPaymentModal';
 import { formatCurrency, getErrorMessage, getTodayLocalDateString } from '../../utils/formatters';
 
 export function CheckoutPage() {
@@ -67,9 +66,7 @@ export function CheckoutPage() {
 
   // Payment method ('cod' | 'razorpay')
   const codEnabled = settings?.cod_enabled !== false;
-  const razorpayLiveEnabled = Boolean(settings?.razorpay_enabled);
   const [paymentMethod, setPaymentMethod] = useState(() => (settings?.cod_enabled === false ? 'razorpay' : 'cod'));
-  const [demoPaymentModalOpen, setDemoPaymentModalOpen] = useState(false);
   const [pendingOrder, setPendingOrder] = useState(null);
   const [paymentRetryMessage, setPaymentRetryMessage] = useState('');
   const [placingOrder, setPlacingOrder] = useState(false);
@@ -193,7 +190,7 @@ export function CheckoutPage() {
     setAppliedCoupon(clean);
   };
 
-  const submitOrderWithPayment = async ({ demoPaymentReference = null, demoPaymentChannel = null } = {}) => {
+  const submitCodOrder = async () => {
     setPlacingOrder(true);
     try {
       const result = await placeCustomerOrder(
@@ -207,26 +204,18 @@ export function CheckoutPage() {
           delivery_slot_id: slotId || null,
           scheduled_date: scheduledDate || null,
           coupon_code: appliedCoupon || null,
-          payment_method: paymentMethod,
-          demo_payment_reference: demoPaymentReference,
-          demo_payment_channel: demoPaymentChannel,
+          payment_method: 'cod',
           customer_notes: customerNotes.trim() || null,
           items: buildRpcOrderItems(items),
         },
         {
           preview,
           userId: profile?.id || null,
-          allowDemoFallback: true,
         }
       );
 
-      setDemoPaymentModalOpen(false);
       await clearCart();
-      toast.success(
-        result.isDemoOrder
-          ? `Demo order ${result.order_number} confirmed!`
-          : `Order ${result.order_number} placed!`
-      );
+      toast.success(`Order ${result.order_number} placed!`);
       navigate('/order-confirmation', { state: { orderResult: result }, replace: true });
     } catch (err) {
       toast.error(getErrorMessage(err, 'Failed to place order. Please review your details.'));
@@ -379,15 +368,11 @@ export function CheckoutPage() {
     }
 
     if (paymentMethod === 'razorpay') {
-      if (razorpayLiveEnabled) {
-        await startLiveRazorpayCheckout(pendingOrder?.orderId || null);
-      } else {
-        setDemoPaymentModalOpen(true);
-      }
+      await startLiveRazorpayCheckout(pendingOrder?.orderId || null);
       return;
     }
 
-    await submitOrderWithPayment();
+    await submitCodOrder();
   };
 
   if (loadingInit) {
@@ -653,11 +638,7 @@ export function CheckoutPage() {
           {/* Step 4: Payment Option */}
           <Card
             title="4. Payment Method"
-            subtitle={
-              razorpayLiveEnabled
-                ? 'Pay securely via Razorpay (UPI, Cards, Netbanking) or Cash on Delivery'
-                : 'Choose Cash on Delivery or simulate an Online Payment in Demo Mode'
-            }
+            subtitle="Pay securely using Razorpay (UPI, Cards, Netbanking) or Cash on Delivery where enabled"
           >
             <div className="space-y-3">
               {codEnabled && (
@@ -702,18 +683,14 @@ export function CheckoutPage() {
                   <div>
                     <p className="text-sm font-medium text-ivory flex items-center gap-2">
                       <CreditCard className="w-4 h-4 text-gold shrink-0" />
-                      Online Payment — Razorpay (UPI / Cards / Netbanking)
+                      Online Payment — Razorpay
                     </p>
                     <p className="text-xs text-taupe mt-0.5">
-                      {razorpayLiveEnabled
-                        ? 'Secured by server-side Razorpay order creation and cryptographic signature verification.'
-                        : 'Demo Gateway Mode active until Razorpay is enabled in Admin → Business Settings.'}
+                      Pay securely using Razorpay (UPI, Debit/Credit Cards, Netbanking). Verified automatically on our server.
                     </p>
                   </div>
                 </div>
-                <StatusBadge tone="gold">
-                  {razorpayLiveEnabled ? (settings?.razorpay_mode === 'live' ? 'Live Razorpay' : 'Razorpay Test') : 'Demo Gateway'}
-                </StatusBadge>
+                <StatusBadge tone="gold">Razorpay • Test Mode</StatusBadge>
               </label>
 
               {paymentRetryMessage && (
@@ -854,11 +831,7 @@ export function CheckoutPage() {
 
           <Button type="submit" size="lg" className="w-full" loading={placingOrder} disabled={!canPlaceOrder}>
             <Lock className="w-4 h-4" />{' '}
-            {paymentMethod === 'razorpay'
-              ? razorpayLiveEnabled
-                ? 'Pay with Razorpay'
-                : 'Pay (Demo) & Place Order'
-              : 'Place Order'}
+            {paymentMethod === 'razorpay' ? 'Pay with Razorpay' : 'Place Order'}
           </Button>
 
           <p className="text-[11px] text-taupe flex items-center justify-center gap-1.5 text-center">
@@ -867,20 +840,6 @@ export function CheckoutPage() {
           </p>
         </aside>
       </form>
-
-      <DummyPaymentModal
-        open={demoPaymentModalOpen}
-        amount={preview?.total_amount ?? 0}
-        symbol={symbol}
-        customerName={custName}
-        onClose={() => setDemoPaymentModalOpen(false)}
-        onSuccess={({ reference, channel }) =>
-          submitOrderWithPayment({
-            demoPaymentReference: reference,
-            demoPaymentChannel: channel,
-          })
-        }
-      />
     </div>
   );
 }

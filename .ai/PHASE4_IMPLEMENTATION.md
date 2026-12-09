@@ -26,8 +26,8 @@
 - `supabase/functions/razorpay-admin-actions/index.ts` — `orders.manage`-guarded invoice issuance, Razorpay order reconciliation, and full/partial refund initiation with audit logging.
 
 ### Frontend & Configuration Updates
-- Storefront & Customer: `CheckoutPage.jsx`, `OrderConfirmationPage.jsx`, `AccountOrderDetailPage.jsx`, `TrackOrderPage.jsx`, `DummyPaymentModal.jsx`, `paymentService.js`, `invoiceService.js`, `checkoutService.js`, `appUrl.js`, `authService.js`, `pricing.js`, `orderTransitions.js`, plus five compliance/support pages (`PrivacyPolicyPage.jsx`, `TermsAndConditionsPage.jsx`, `RefundPolicyPage.jsx`, `ShippingDeliveryPolicyPage.jsx`, `ContactUsPage.jsx`, `PolicyPageShell.jsx`, `Footer.jsx`).
-- Admin Atelier: `PaymentsPage.jsx` (`/admin/payments`, with live `orders` fallback notice before Phase 4 SQL is run), `OrderDetailPage.jsx` (Invoice generate/print + Shipment Reference & Tracking URL editor), `SettingsPage.jsx` (Business/Legal/Razorpay/COD/Shipping/Invoice/Email controls + Phase 4 SQL notice), `TaxSettingsPage.jsx` (0/5/12/18/28% GST presets & pricing mode), `ProductFormPage.jsx` (`hsn_code`), `AdminLayout.jsx`.
+- **Storefront & Customer:** `CheckoutPage.jsx` (Razorpay Standard Checkout TEST MODE + optional COD, old `DummyPaymentModal` removed), `OrderConfirmationPage.jsx`, `AccountOrderDetailPage.jsx`, `TrackOrderPage.jsx`, `paymentService.js` (`rzp_live_*` guard + `DEMO-` ledger exclusion), `invoiceService.js`, `checkoutService.js` (client-paid & demo payment bypasses removed), `appUrl.js`, `authService.js`, `pricing.js`, `orderTransitions.js`, plus five compliance/support pages (`PrivacyPolicyPage.jsx`, `TermsAndConditionsPage.jsx`, `RefundPolicyPage.jsx`, `ShippingDeliveryPolicyPage.jsx`, `ContactUsPage.jsx`, `PolicyPageShell.jsx`, `Footer.jsx`).
+- **Admin Atelier:** `PaymentsPage.jsx` (`/admin/payments`, preserving genuine historical records while excluding `DEMO-` entries), `OrderDetailPage.jsx` (Invoice generate/print + Shipment Reference & Tracking URL editor), `SettingsPage.jsx` (Locked `Razorpay Mode: TEST` indicator, Business/Legal/COD/Shipping/Invoice/Email controls), `TaxSettingsPage.jsx` (0/5/12/18/28% GST presets & pricing mode), `ProductFormPage.jsx` (`hsn_code`), `AdminLayout.jsx`.
 - Hosting & Env: `vercel.json`, `.env.example`, `.ai/PHASE4_DEPLOYMENT_AND_SECURITY.md`.
 
 ---
@@ -44,7 +44,7 @@ Live check confirms Phase 1 (`business_settings`, `orders`) exists on `qlkpvczse
 - **Vercel / Frontend (`VITE_*` — public only):** `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_APP_URL=https://bitebliss-tawny.vercel.app`.
 - **Supabase Edge Function Secrets (`npx supabase secrets set` — never in `VITE_*`):**
   - `APP_URL=https://bitebliss-tawny.vercel.app`
-  - `RAZORPAY_KEY_ID` (`rzp_test_...` first, then `rzp_live_...` after verification)
+  - `RAZORPAY_KEY_ID` (`rzp_test_...` TEST MODE only; `rzp_live_*` blocked)
   - `RAZORPAY_KEY_SECRET`
   - `RAZORPAY_WEBHOOK_SECRET`
   - Optional Email: `RESEND_API_KEY`, `EMAIL_FROM`

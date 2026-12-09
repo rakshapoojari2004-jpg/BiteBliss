@@ -199,8 +199,7 @@ export function AccountOrderDetailPage() {
           )}
           {order.payment_method === 'razorpay' &&
             ['pending', 'failed'].includes(order.payment_status) &&
-            ['payment_pending', 'payment_failed'].includes(order.order_status) &&
-            settings?.razorpay_enabled && (
+            ['payment_pending', 'payment_failed'].includes(order.order_status) && (
               <Button size="sm" loading={retryingPayment} onClick={handleRetryPayment}>
                 <CreditCard className="w-4 h-4" /> Complete Payment
               </Button>
