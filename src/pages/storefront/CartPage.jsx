@@ -7,6 +7,7 @@ import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../hooks/useConfirm';
 import { previewCheckoutTotals } from '../../services/checkoutService';
 import { Button, ConfirmDialog, EmptyState, LoadingState } from '../../components/common/UI';
+import { RequiredCustomizationResolver } from '../../components/storefront/RequiredCustomizationResolver';
 import { formatCurrency } from '../../utils/formatters';
 
 export function CartPage() {
@@ -18,6 +19,7 @@ export function CartPage() {
     loading,
     updateQuantity,
     changeVariant,
+    updateCustomizations,
     removeItem,
     clearCart,
   } = useCart();
@@ -201,6 +203,12 @@ export function CartPage() {
                         ))}
                       </div>
                     )}
+
+                    <RequiredCustomizationResolver
+                      item={item}
+                      onUpdateCustomizations={updateCustomizations}
+                      symbol={symbol}
+                    />
 
                     {!item.availability?.available && (
                       <p className="text-xs text-danger font-medium">{item.availability?.label || 'Currently unavailable'}</p>

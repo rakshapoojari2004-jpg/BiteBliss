@@ -17,11 +17,12 @@ import { fetchMyAddresses } from '../../services/customerService';
 import { fetchPublicDeliveryConfig } from '../../services/storefrontService';
 import { Button, Card, EmptyState, ErrorBanner, LoadingState, StatusBadge } from '../../components/common/UI';
 import { FormField, Input, Select, Textarea } from '../../components/forms/FormControls';
+import { RequiredCustomizationResolver } from '../../components/storefront/RequiredCustomizationResolver';
 import { formatCurrency, getErrorMessage, getTodayLocalDateString } from '../../utils/formatters';
 
 export function CheckoutPage() {
   const { isAuthenticated, profile, customerProfile } = useAuth();
-  const { items, clearCart } = useCart();
+  const { items, clearCart, updateCustomizations } = useCart();
   const { settings } = useStore();
   const toast = useToast();
   const navigate = useNavigate();
@@ -740,23 +741,48 @@ export function CheckoutPage() {
             Order Review
           </h2>
 
-          <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-            {(preview?.items || items).map((item, idx) => (
-              <div key={`${item.product_id}-${item.variant_id || 'base'}-${idx}`} className="flex justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <p className="text-ivory font-medium truncate">
-                    {item.quantity} × {item.name}
-                  </p>
-                  {item.variant_name && <p className="text-xs text-taupe">{item.variant_name}</p>}
+          <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
+            {(preview?.items || items).map((item, idx) => {
+              const cartItem =
+                items.find(
+                  (ci) =>
+                    ci.product_id === item.product_id &&
+                    (ci.variant_id || null) === (item.variant_id || null)
+                ) || item;
+              const customList = Array.isArray(cartItem?.customizations)
+                ? cartItem.customizations
+                : Array.isArray(item.customizations)
+                ? item.customizations
+                : [];
+              return (
+                <div key={`${item.product_id}-${item.variant_id || 'base'}-${idx}`} className="space-y-1.5">
+                  <div className="flex justify-between gap-3 text-sm">
+                    <div className="min-w-0">
+                      <p className="text-ivory font-medium truncate">
+                        {item.quantity} × {item.name}
+                      </p>
+                      {item.variant_name && <p className="text-xs text-taupe">{item.variant_name}</p>}
+                      {customList.length > 0 && (
+                        <p className="text-xs text-gold-light">
+                          {customList.map((c) => `${c.option_label || c.option_key}: ${c.value}`).join(' • ')}
+                        </p>
+                      )}
+                    </div>
+                    <span className="tabular-nums text-cream shrink-0">
+                      {formatCurrency(
+                        item.line_subtotal ?? Number(item.unit_price || 0) * Number(item.quantity || 1),
+                        symbol
+                      )}
+                    </span>
+                  </div>
+                  <RequiredCustomizationResolver
+                    item={cartItem}
+                    onUpdateCustomizations={updateCustomizations}
+                    symbol={symbol}
+                  />
                 </div>
-                <span className="tabular-nums text-cream shrink-0">
-                  {formatCurrency(
-                    item.line_subtotal ?? Number(item.unit_price || 0) * Number(item.quantity || 1),
-                    symbol
-                  )}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Coupon Input (Optional) */}

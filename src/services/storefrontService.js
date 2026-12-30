@@ -10,6 +10,7 @@ const PUBLIC_PRODUCT_SELECT = `
   subcategory:categories!products_subcategory_id_fkey(id, name, slug),
   product_images(id, image_url, alt_text, display_order, is_primary),
   product_variants(id, variant_name, weight_label, weight_grams, flavour, is_eggless, price_adjustment, selling_price_override, is_available, is_active, display_order),
+  product_customization_options(id, option_key, option_label, field_type, is_required, extra_price, choices_json, max_length, display_order, is_active),
   inventory_items(id, variant_id, track_inventory, stock_quantity, reserved_quantity, available_quantity, low_stock_threshold, allow_backorder),
   tax_configuration:tax_configurations(*, tax_components(*)),
   product_reviews(id, rating, is_approved)

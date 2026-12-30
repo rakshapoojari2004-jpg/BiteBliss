@@ -320,6 +320,10 @@ export function ProductFormPage() {
       });
       setCustomOptions((prev) => [...prev, created]);
       setOptionForm(EMPTY_OPTION);
+      if (!form.is_customizable) {
+        await saveProduct({ is_customizable: true }, id).catch(() => {});
+        setForm((f) => ({ ...f, is_customizable: true }));
+      }
       toast.success('Customization option saved.');
     } catch (err) {
       toast.error(getErrorMessage(err));

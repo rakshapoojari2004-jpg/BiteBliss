@@ -248,6 +248,45 @@ export async function updateDbCartItemVariant(cartItemId, variantId) {
   if (error) throw error;
 }
 
+export async function updateDbCartItemCustomizations({
+  cartId,
+  cartItemId,
+  productId,
+  variantId = null,
+  customizations = [],
+  customizationHash = '',
+  quantity = 1,
+}) {
+  const client = requireSupabase();
+  let matchQuery = client
+    .from('cart_items')
+    .select('id, quantity')
+    .eq('cart_id', cartId)
+    .eq('product_id', productId)
+    .eq('customization_hash', customizationHash)
+    .neq('id', cartItemId);
+  matchQuery = variantId ? matchQuery.eq('variant_id', variantId) : matchQuery.is('variant_id', null);
+  const { data: collision } = await matchQuery.maybeSingle();
+
+  if (collision) {
+    const { error: updErr } = await client
+      .from('cart_items')
+      .update({ quantity: collision.quantity + Number(quantity || 1), customization_json: customizations })
+      .eq('id', collision.id);
+    if (updErr) throw updErr;
+    const { error: delErr } = await client.from('cart_items').delete().eq('id', cartItemId);
+    if (delErr) throw delErr;
+    return collision.id;
+  }
+
+  const { error } = await client
+    .from('cart_items')
+    .update({ customization_json: customizations, customization_hash: customizationHash })
+    .eq('id', cartItemId);
+  if (error) throw error;
+  return cartItemId;
+}
+
 export async function removeDbCartItem(cartItemId) {
   const client = requireSupabase();
   const { error } = await client.from('cart_items').delete().eq('id', cartItemId);

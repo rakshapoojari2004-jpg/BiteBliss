@@ -155,4 +155,54 @@ describe('ProductCard Like & Add to Bag', () => {
       expect(screen.getByText('Belgian Truffle Cake')).toBeInTheDocument();
     });
   });
+
+  it('requires option selection on ProductCard when a product has required customization options even if is_customizable is false', async () => {
+    mockUseAuth.mockReturnValue({
+      isAuthenticated: true,
+      user: { id: 'cust-1' },
+      customerProfile: null,
+    });
+    const brownieProduct = {
+      ...SAMPLE_PRODUCT,
+      id: 'prod-brownie',
+      name: 'Chocolate Brownies',
+      slug: 'chocolate-brownies',
+      is_customizable: false,
+      product_customization_options: [
+        {
+          id: 'opt-1',
+          option_key: 'choose_brownie_flavour',
+          option_label: 'Choose Brownie Flavour',
+          field_type: 'select',
+          is_required: true,
+          is_active: true,
+          choices_json: ['Classic Chocolate', 'Walnut', 'Double Chocolate'],
+        },
+      ],
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/shop']}>
+        <ToastProvider>
+          <CartProvider>
+            <WishlistProvider>
+              <Routes>
+                <Route path="/product/:slug" element={<div>Product Options Page</div>} />
+                <Route path="*" element={<ProductCard product={brownieProduct} />} />
+              </Routes>
+              <CartDrawer />
+            </WishlistProvider>
+          </CartProvider>
+        </ToastProvider>
+      </MemoryRouter>
+    );
+
+    const selectBtn = screen.getByRole('button', { name: /select options/i });
+    fireEvent.click(selectBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Product Options Page')).toBeInTheDocument();
+    });
+    expect(localStorage.getItem('bb_user_cart_v1_cust-1')).toBeNull();
+  });
 });

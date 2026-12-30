@@ -39,7 +39,11 @@ export function ProductCard({ product }) {
   const ratingSummary = getProductRatingSummary(product);
   const wishlisted = isWishlisted(product.id);
 
-  const requiresOptionSelection = activeVariants.length > 1 || product.is_customizable || product.supports_photo_cake;
+  const hasRequiredCustomOption = (product.product_customization_options || []).some(
+    (o) => o.is_active !== false && o.is_required
+  );
+  const requiresOptionSelection =
+    activeVariants.length > 1 || product.is_customizable || product.supports_photo_cake || hasRequiredCustomOption;
 
   const handleQuickAdd = async (e) => {
     e.preventDefault();

@@ -10,6 +10,7 @@ const mockToast = {
 };
 
 const mockClearCart = vi.fn().mockResolvedValue(undefined);
+const mockUpdateCustomizations = vi.fn().mockResolvedValue(undefined);
 const mockNavigate = vi.fn();
 
 const mockPreviewCheckoutTotals = vi.fn();
@@ -32,8 +33,9 @@ const mockAuthValue = {
   customerProfile: { id: 'cust-1', full_name: 'Ananya Sharma', email: 'ananya@example.com', phone: '9876543210' },
 };
 
-const mockCartItems = [
+let mockCartItems = [
   {
+    id: 'cart-item-1',
     product_id: 'prod-1',
     variant_id: null,
     name: 'Belgian Chocolate Truffle',
@@ -66,6 +68,7 @@ vi.mock('../context/CartContext', () => ({
   useCart: () => ({
     items: mockCartItems,
     clearCart: mockClearCart,
+    updateCustomizations: mockUpdateCustomizations,
   }),
 }));
 
@@ -226,5 +229,57 @@ describe('Checkout optional coupon & live Razorpay flow', () => {
       '/order-confirmation',
       expect.objectContaining({ replace: true })
     );
+  });
+
+  it('allows selecting a missing required customization option inline on CheckoutPage', async () => {
+    mockCartItems = [
+      {
+        id: 'cart-brownie-1',
+        product_id: 'prod-brownie',
+        variant_id: null,
+        name: 'Chocolate Brownies',
+        slug: 'chocolate-brownies',
+        quantity: 1,
+        unit_price: 150,
+        line_subtotal: 150,
+        customizations: [],
+        product: {
+          id: 'prod-brownie',
+          name: 'Chocolate Brownies',
+          product_customization_options: [
+            {
+              id: 'opt-1',
+              option_key: 'choose_brownie_flavour',
+              option_label: 'Choose Brownie Flavour',
+              field_type: 'select',
+              is_required: true,
+              is_active: true,
+              extra_price: 0,
+              choices_json: ['Classic Chocolate', 'Walnut', 'Double Chocolate'],
+            },
+          ],
+        },
+      },
+    ];
+
+    render(
+      <MemoryRouter>
+        <CheckoutPage />
+      </MemoryRouter>
+    );
+
+    await screen.findByText(/Required option missing for Chocolate Brownies/i);
+    const select = screen.getByLabelText(/Choose Brownie Flavour/i);
+    fireEvent.change(select, { target: { value: 'Walnut' } });
+
+    await waitFor(() => {
+      expect(mockUpdateCustomizations).toHaveBeenCalledWith('cart-brownie-1', [
+        {
+          option_key: 'choose_brownie_flavour',
+          option_label: 'Choose Brownie Flavour',
+          value: 'Walnut',
+        },
+      ]);
+    });
   });
 });

@@ -4,6 +4,7 @@ import {
   clearDbCart,
   fetchDbCartItems,
   removeDbCartItem,
+  updateDbCartItemCustomizations,
   updateDbCartItemQuantity,
   updateDbCartItemVariant,
   upsertDbCartItem,
@@ -299,6 +300,51 @@ export function CartProvider({ children }) {
     [requireAuthenticatedCart, customerProfile?.id, cartId, activeUserKey, loadAuthenticatedCart]
   );
 
+  const updateCustomizations = useCallback(
+    async (itemId, customizations = []) => {
+      requireAuthenticatedCart();
+      const cleaned = (customizations || []).filter(
+        (c) => c && c.option_key && c.value !== 'false' && String(c.value ?? '').trim() !== ''
+      );
+      const hash = buildCustomizationHash(cleaned);
+      const targetItem = items.find((i) => i.id === itemId);
+
+      if (customerProfile?.id && cartId && targetItem && !String(itemId).startsWith('user-')) {
+        await updateDbCartItemCustomizations({
+          cartId,
+          cartItemId: itemId,
+          productId: targetItem.product_id,
+          variantId: targetItem.variant_id || null,
+          customizations: cleaned,
+          customizationHash: hash,
+          quantity: targetItem.quantity,
+        });
+        await loadAuthenticatedCart(customerProfile.id, activeUserKey);
+      } else {
+        const current = readUserCart(activeUserKey);
+        const updated = current.map((i) => {
+          if (i.id !== itemId) return i;
+          const customOptions = i.product?.product_customization_options || [];
+          const customExtra = cleaned.reduce((sum, c) => {
+            const opt = customOptions.find((o) => o.option_key === c.option_key && o.is_active !== false);
+            if (!opt) return sum;
+            if (opt.field_type === 'boolean' && String(c.value) !== 'true') return sum;
+            return sum + Number(opt.extra_price || 0);
+          }, 0);
+          return {
+            ...i,
+            customizations: cleaned,
+            customization_hash: hash,
+            customization_extra: customExtra,
+          };
+        });
+        writeUserCart(activeUserKey, updated);
+        setItems(updated.map(hydrateGuestItem));
+      }
+    },
+    [requireAuthenticatedCart, items, customerProfile?.id, cartId, activeUserKey, loadAuthenticatedCart]
+  );
+
   const removeItem = useCallback(
     async (itemId) => {
       requireAuthenticatedCart();
@@ -340,11 +386,12 @@ export function CartProvider({ children }) {
       addItem,
       updateQuantity,
       changeVariant,
+      updateCustomizations,
       removeItem,
       clearCart,
       refreshCart,
     }),
-    [items, itemCount, subtotalEstimate, hasUnavailableItems, loading, drawerOpen, addItem, updateQuantity, changeVariant, removeItem, clearCart, refreshCart]
+    [items, itemCount, subtotalEstimate, hasUnavailableItems, loading, drawerOpen, addItem, updateQuantity, changeVariant, updateCustomizations, removeItem, clearCart, refreshCart]
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
