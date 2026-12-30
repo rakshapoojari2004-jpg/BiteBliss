@@ -13,6 +13,8 @@ import { buildAppUrl } from '../utils/appUrl';
 import { ORDER_STATUS_META, ORDER_TRANSITIONS, PAYMENT_STATUS_META } from '../utils/orderTransitions';
 import {
   hmacSha256Hex,
+  resolveRazorpayCredentials,
+  resolveRazorpayWebhookSecrets,
   verifyCheckoutSignature,
   verifyWebhookSignature,
 } from '../../supabase/functions/_shared/razorpay.ts';
@@ -414,25 +416,25 @@ describe('Phase 4 payment signature verification, statuses & RBAC security', () 
     expect(inv.invoice_number).toBe('BB-INV-20261209-00001');
   });
 
-  it('enforces Razorpay TEST MODE (blocks rzp_live_*) and filters legacy DEMO- records from Admin Payments', async () => {
+  it('supports live (rzp_live_*) and test (rzp_test_*) Razorpay keys, rejects invalid keys, and filters legacy DEMO- records', async () => {
     requireSupabase.mockReturnValueOnce({
       functions: {
         invoke: vi.fn().mockResolvedValue({
-          data: { key_id: 'rzp_live_blocked123', razorpay_order_id: 'order_1', amount: 50000 },
+          data: { key_id: 'invalid_key_123', razorpay_order_id: 'order_1', amount: 50000 },
           error: null,
         }),
       },
     });
     await expect(createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] })).rejects.toThrow(
-      /Live Razorpay credentials are blocked/i
+      /Invalid Razorpay Key ID/i
     );
 
     requireSupabase.mockReturnValueOnce({
       functions: {
         invoke: vi.fn().mockResolvedValue({
           data: {
-            key_id: 'rzp_test_valid123',
-            razorpay_order_id: 'order_test_1',
+            key_id: 'rzp_live_valid123',
+            razorpay_order_id: 'order_live_1',
             order_id: 'ord-1',
             amount: 50000,
           },
@@ -440,8 +442,24 @@ describe('Phase 4 payment signature verification, statuses & RBAC security', () 
         }),
       },
     });
-    const ok = await createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] });
-    expect(ok.key_id).toBe('rzp_test_valid123');
+    const liveOk = await createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] });
+    expect(liveOk.key_id).toBe('rzp_live_valid123');
+
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({
+          data: {
+            key_id: 'rzp_test_valid123',
+            razorpay_order_id: 'order_test_1',
+            order_id: 'ord-2',
+            amount: 50000,
+          },
+          error: null,
+        }),
+      },
+    });
+    const testOk = await createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] });
+    expect(testOk.key_id).toBe('rzp_test_valid123');
 
     const chain = (result) => {
       const b = {
@@ -483,5 +501,91 @@ describe('Phase 4 payment signature verification, statuses & RBAC security', () 
     const ledger = await fetchAdminPaymentLedger();
     expect(ledger.missingPaymentsMigration).toBe(false);
     expect(ledger.rows.map((r) => r.id)).toEqual(['pay-real-rzp']);
+  });
+
+  it('extracts detailed Edge Function HTTP errors instead of generic non-2xx messages', async () => {
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({
+          data: null,
+          error: {
+            name: 'FunctionsHttpError',
+            message: 'Edge Function returned a non-2xx status code',
+            context: new Response(
+              JSON.stringify({
+                error: 'Could not find the function public.place_customer_order(p_payload) in the schema cache',
+              }),
+              { status: 400, headers: { 'Content-Type': 'application/json' } }
+            ),
+          },
+        }),
+      },
+    });
+
+    await expect(createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] })).rejects.toThrow(
+      /Database migrations are pending in Supabase/i
+    );
+
+    requireSupabase.mockReturnValueOnce({
+      functions: {
+        invoke: vi.fn().mockResolvedValue({
+          data: null,
+          error: {
+            name: 'FunctionsHttpError',
+            message: 'Edge Function returned a non-2xx status code',
+            context: new Response(JSON.stringify({ error: 'Razorpay TEST MODE secrets are not configured' }), {
+              status: 503,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          },
+        }),
+      },
+    });
+
+    await expect(createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] })).rejects.toThrow(
+      'Razorpay TEST MODE secrets are not configured'
+    );
+  });
+
+  it('resolves matching Razorpay Live and Test credentials from Deno env and rejects mismatched mode keys', () => {
+    const mockEnv = (map) => {
+      vi.stubGlobal('Deno', { env: { get: (k) => map[k] ?? '' } });
+    };
+
+    try {
+      // 1. Default RAZORPAY_KEY_ID = rzp_live_* in live mode
+      mockEnv({ RAZORPAY_KEY_ID: 'rzp_live_abc', RAZORPAY_KEY_SECRET: 'live_sec_1' });
+      expect(resolveRazorpayCredentials({ configuredMode: 'live' })).toEqual({
+        keyId: 'rzp_live_abc',
+        keySecret: 'live_sec_1',
+        mode: 'live',
+      });
+
+      // 2. Test mode selected while only rzp_live_* default key exists -> rejects mismatch
+      expect(() => resolveRazorpayCredentials({ configuredMode: 'test' })).toThrow(/not a Test key/i);
+
+      // 3. Dedicated RAZORPAY_TEST_* and RAZORPAY_LIVE_* keys configured side by side
+      mockEnv({
+        RAZORPAY_KEY_ID: 'rzp_live_abc',
+        RAZORPAY_KEY_SECRET: 'live_sec_1',
+        RAZORPAY_TEST_KEY_ID: 'rzp_test_xyz',
+        RAZORPAY_TEST_KEY_SECRET: 'test_sec_1',
+        RAZORPAY_LIVE_WEBHOOK_SECRET: 'whsec_live',
+        RAZORPAY_TEST_WEBHOOK_SECRET: 'whsec_test',
+      });
+      expect(resolveRazorpayCredentials({ configuredMode: 'test' })).toEqual({
+        keyId: 'rzp_test_xyz',
+        keySecret: 'test_sec_1',
+        mode: 'test',
+      });
+      expect(resolveRazorpayCredentials({ configuredMode: 'live' })).toEqual({
+        keyId: 'rzp_live_abc',
+        keySecret: 'live_sec_1',
+        mode: 'live',
+      });
+      expect(resolveRazorpayWebhookSecrets()).toEqual(['whsec_live', 'whsec_test']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

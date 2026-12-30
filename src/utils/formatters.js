@@ -102,3 +102,41 @@ export function getErrorMessage(err, fallback = 'An unexpected error occurred.')
 
   return msg || fallback;
 }
+
+export async function extractEdgeFunctionError(err, fallback = 'Edge Function request failed.') {
+  if (!err) return fallback;
+  let extracted = '';
+
+  const ctx = err.context;
+  if (ctx) {
+    try {
+      const reader = typeof ctx.clone === 'function' ? ctx.clone() : ctx;
+      if (typeof reader.json === 'function') {
+        const body = await reader.json();
+        extracted = String(body?.error || body?.message || '').trim();
+      } else if (typeof reader.text === 'function') {
+        extracted = String(await reader.text()).trim();
+      }
+    } catch {
+      if (typeof ctx.clone === 'function') {
+        try {
+          extracted = String(await ctx.clone().text()).trim();
+        } catch {
+          // ignore body parse failure
+        }
+      }
+    }
+  }
+
+  const rawMsg = extracted || String(err.message || '').trim() || fallback;
+
+  if (
+    isMissingDatabaseObjectError({ message: rawMsg }) ||
+    rawMsg.includes('place_customer_order') ||
+    rawMsg.includes('public.payments')
+  ) {
+    return `Database migrations are pending in Supabase. Execute database_phase2_migration.sql, database_phase3_migration.sql, and database_phase4_migration.sql in Supabase SQL Editor. (${rawMsg})`;
+  }
+
+  return rawMsg;
+}

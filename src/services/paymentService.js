@@ -1,5 +1,36 @@
 import { requireSupabase } from './supabaseClient';
-import { isMissingDatabaseObjectError } from '../utils/formatters';
+import { extractEdgeFunctionError, isMissingDatabaseObjectError } from '../utils/formatters';
+
+async function invokeEdgeFunction(client, functionName, body, fallbackMessage) {
+  let invokeOptions = { body };
+
+  if (client?.auth && typeof client.auth.getSession === 'function') {
+    const { data: sessionData } = await client.auth.getSession().catch(() => ({ data: null }));
+    let session = sessionData?.session || null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (session?.expires_at && session.expires_at - nowSec < 60 && typeof client.auth.refreshSession === 'function') {
+      const { data: refreshed } = await client.auth.refreshSession().catch(() => ({ data: null }));
+      if (refreshed?.session) {
+        session = refreshed.session;
+      }
+    }
+    if (session?.access_token) {
+      invokeOptions = {
+        ...invokeOptions,
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      };
+    }
+  }
+
+  const { data, error } = await client.functions.invoke(functionName, invokeOptions);
+  if (error) {
+    throw new Error(await extractEdgeFunctionError(error, fallbackMessage));
+  }
+  if (data?.error) {
+    throw new Error(data.error);
+  }
+  return data;
+}
 
 let razorpayScriptPromise = null;
 
@@ -31,15 +62,15 @@ export function loadRazorpayCheckoutScript() {
 
 export async function createRazorpayOrder(payload) {
   const client = requireSupabase();
-  const { data, error } = await client.functions.invoke('razorpay-create-order', { body: payload });
-  if (error) {
-    throw new Error(error.message || 'Unable to initialize Razorpay order on server.');
-  }
-  if (data?.error) {
-    throw new Error(data.error);
-  }
-  if (String(data?.key_id || '').startsWith('rzp_live_')) {
-    throw new Error('Live Razorpay credentials are blocked. Only Razorpay TEST MODE keys are permitted.');
+  const data = await invokeEdgeFunction(
+    client,
+    'razorpay-create-order',
+    payload,
+    'Unable to initialize Razorpay order on server.'
+  );
+  const keyId = String(data?.key_id || '');
+  if (!keyId.startsWith('rzp_live_') && !keyId.startsWith('rzp_test_')) {
+    throw new Error('Invalid Razorpay Key ID returned by server.');
   }
   return data;
 }
@@ -51,38 +82,38 @@ export async function verifyRazorpayPayment({
   razorpaySignature,
 }) {
   const client = requireSupabase();
-  const { data, error } = await client.functions.invoke('razorpay-verify-payment', {
-    body: {
+  return invokeEdgeFunction(
+    client,
+    'razorpay-verify-payment',
+    {
       action: 'verify',
       order_id: orderId,
       razorpay_order_id: razorpayOrderId,
       razorpay_payment_id: razorpayPaymentId,
       razorpay_signature: razorpaySignature,
     },
-  });
-  if (error) {
-    throw new Error(error.message || 'Server payment verification failed.');
-  }
-  if (data?.error) {
-    throw new Error(data.error);
-  }
-  return data;
+    'Server payment verification failed.'
+  );
 }
 
 export async function reportRazorpayFailure({ orderId, razorpayOrderId, reason }) {
   if (!orderId || !razorpayOrderId) return null;
   const client = requireSupabase();
-  const { data } = await client.functions
-    .invoke('razorpay-verify-payment', {
-      body: {
+  try {
+    return await invokeEdgeFunction(
+      client,
+      'razorpay-verify-payment',
+      {
         action: 'mark_failed',
         order_id: orderId,
         razorpay_order_id: razorpayOrderId,
         reason,
       },
-    })
-    .catch(() => ({ data: null }));
-  return data;
+      'Unable to record failed payment.'
+    );
+  } catch {
+    return null;
+  }
 }
 
 function isLegacyDemoPayment(row) {
@@ -231,20 +262,20 @@ export async function fetchWebhookEvents(limit = 50) {
 
 export async function reconcileAdminPayment(paymentId) {
   const client = requireSupabase();
-  const { data, error } = await client.functions.invoke('razorpay-admin-actions', {
-    body: { action: 'reconcile_payment', payment_id: paymentId },
-  });
-  if (error) throw new Error(error.message || 'Failed to reconcile payment.');
-  if (data?.error) throw new Error(data.error);
-  return data;
+  return invokeEdgeFunction(
+    client,
+    'razorpay-admin-actions',
+    { action: 'reconcile_payment', payment_id: paymentId },
+    'Failed to reconcile payment.'
+  );
 }
 
 export async function initiateAdminRefund({ paymentId, amount, reason }) {
   const client = requireSupabase();
-  const { data, error } = await client.functions.invoke('razorpay-admin-actions', {
-    body: { action: 'initiate_refund', payment_id: paymentId, amount: Number(amount), reason },
-  });
-  if (error) throw new Error(error.message || 'Failed to initiate refund.');
-  if (data?.error) throw new Error(data.error);
-  return data;
+  return invokeEdgeFunction(
+    client,
+    'razorpay-admin-actions',
+    { action: 'initiate_refund', payment_id: paymentId, amount: Number(amount), reason },
+    'Failed to initiate refund.'
+  );
 }

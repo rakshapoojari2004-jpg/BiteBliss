@@ -4,7 +4,11 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildCorsHeaders, jsonResponse } from '../_shared/cors.ts';
-import { sendTransactionalOrderEmail, verifyWebhookSignature } from '../_shared/razorpay.ts';
+import {
+  resolveRazorpayWebhookSecrets,
+  sendTransactionalOrderEmail,
+  verifyWebhookSignature,
+} from '../_shared/razorpay.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -14,9 +18,9 @@ Deno.serve(async (req) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-    const webhookSecret = Deno.env.get('RAZORPAY_WEBHOOK_SECRET') ?? '';
+    const webhookSecrets = resolveRazorpayWebhookSecrets();
 
-    if (!supabaseUrl || !serviceRoleKey || !webhookSecret) {
+    if (!supabaseUrl || !serviceRoleKey || webhookSecrets.length === 0) {
       return jsonResponse({ error: 'Webhook secrets are not configured' }, 500, req);
     }
 
@@ -25,11 +29,13 @@ Deno.serve(async (req) => {
     const signature = req.headers.get('x-razorpay-signature') || '';
     const headerEventId = req.headers.get('x-razorpay-event-id') || '';
 
-    const sigValid = await verifyWebhookSignature({
-      rawBody,
-      signature,
-      webhookSecret,
-    });
+    let sigValid = false;
+    for (const secret of webhookSecrets) {
+      if (await verifyWebhookSignature({ rawBody, signature, webhookSecret: secret })) {
+        sigValid = true;
+        break;
+      }
+    }
 
     let payload: Record<string, any> = {};
     try {

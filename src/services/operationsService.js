@@ -1,6 +1,7 @@
 import { createEphemeralSupabaseClient, requireSupabase } from './supabaseClient';
 import { logAdminAction } from './authService';
 import { updatePublicStorefrontCache } from './storefrontService';
+import { extractEdgeFunctionError } from '../utils/formatters';
 
 // ---- TAX CONFIGURATIONS ----
 export async function fetchTaxConfigurations() {
@@ -314,13 +315,14 @@ export async function provisionStaffAccount({ email, fullName, phone = '', roleC
     if (data?.error) {
       throw new Error(data.error);
     }
-    const msg = String(error?.message || '');
+    const msg = await extractEdgeFunctionError(error, 'Failed to provision staff account.');
+    const rawMsg = String(error?.message || '');
     const isEdgeUnavailable =
-      msg.includes('Failed to send') ||
-      msg.includes('404') ||
-      msg.includes('not found') ||
-      msg.includes('Relay') ||
-      msg.includes('FunctionsFetchError');
+      rawMsg.includes('Failed to send') ||
+      rawMsg.includes('404') ||
+      rawMsg.includes('not found') ||
+      rawMsg.includes('Relay') ||
+      rawMsg.includes('FunctionsFetchError');
     if (!isEdgeUnavailable) {
       throw new Error(msg);
     }

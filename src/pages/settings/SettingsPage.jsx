@@ -76,7 +76,7 @@ export function SettingsPage() {
         coupons_stackable: Boolean(data.coupons_stackable),
         cod_enabled: data.cod_enabled !== false,
         razorpay_enabled: data.razorpay_enabled !== false,
-        razorpay_mode: 'test',
+        razorpay_mode: data.razorpay_mode || 'live',
         razorpay_key_id: data.razorpay_key_id || '',
         rzp_upi: rzpMethods.upi !== false,
         rzp_card: rzpMethods.card !== false,
@@ -127,8 +127,17 @@ export function SettingsPage() {
       toast.error('Enter your confirmed GSTIN or disable GST registered toggle.');
       return;
     }
-    if (form.razorpay_key_id.trim().startsWith('rzp_live_')) {
-      toast.error('Live Razorpay keys (rzp_live_*) are not permitted. Enter a Test Mode Key ID (rzp_test_*).');
+    const cleanKeyId = form.razorpay_key_id.trim();
+    if (cleanKeyId && !cleanKeyId.startsWith('rzp_live_') && !cleanKeyId.startsWith('rzp_test_')) {
+      toast.error('Razorpay Key ID must start with rzp_live_ or rzp_test_.');
+      return;
+    }
+    if (cleanKeyId && form.razorpay_mode === 'live' && cleanKeyId.startsWith('rzp_test_')) {
+      toast.error('Live mode cannot use a test key (rzp_test_*). Enter your rzp_live_* Key ID or switch mode to Test.');
+      return;
+    }
+    if (cleanKeyId && form.razorpay_mode === 'test' && cleanKeyId.startsWith('rzp_live_')) {
+      toast.error('Test mode cannot use a live key (rzp_live_*). Switch Razorpay Environment to Live Mode.');
       return;
     }
     setSaving(true);
@@ -175,7 +184,7 @@ export function SettingsPage() {
         coupons_stackable: Boolean(form.coupons_stackable),
         cod_enabled: Boolean(form.cod_enabled),
         razorpay_enabled: Boolean(form.razorpay_enabled),
-        razorpay_mode: 'test',
+        razorpay_mode: form.razorpay_mode === 'test' ? 'test' : 'live',
         razorpay_key_id: form.razorpay_key_id.trim() || null,
         razorpay_methods_json: {
           upi: Boolean(form.rzp_upi),
@@ -304,7 +313,11 @@ export function SettingsPage() {
       <Card
         title="Razorpay & Payment Gateway Settings"
         subtitle="API secrets live in Supabase Edge Function Secrets — never exposed to the browser"
-        action={<StatusBadge tone="gold">Razorpay Mode: TEST</StatusBadge>}
+        action={
+          <StatusBadge tone={form.razorpay_mode === 'live' ? 'success' : 'gold'}>
+            Razorpay Mode: {form.razorpay_mode === 'live' ? 'LIVE' : 'TEST'}
+          </StatusBadge>
+        }
       >
         <div className="space-y-4">
           {phase4SqlMissing && (
@@ -316,7 +329,7 @@ export function SettingsPage() {
                 Run <code className="text-gold-light">database_phase2_migration.sql</code>,{' '}
                 <code className="text-gold-light">database_phase3_migration.sql</code>, and{' '}
                 <code className="text-gold-light">database_phase4_migration.sql</code> in Supabase SQL Editor and
-                deploy the Edge Functions before saving Razorpay TEST MODE settings below.
+                deploy the Edge Functions before saving Razorpay settings below.
               </p>
             </div>
           )}
@@ -331,8 +344,8 @@ export function SettingsPage() {
             />
             <Toggle
               id="st-rzp-en"
-              label="Enable Razorpay Online Payment (TEST MODE)"
-              description="Processes online checkout exclusively through Razorpay TEST MODE (rzp_test_*)."
+              label="Enable Razorpay Online Payment"
+              description="Processes online checkout securely through Razorpay (UPI, Cards, Netbanking)."
               checked={form.razorpay_enabled}
               onChange={(v) => setForm((f) => ({ ...f, razorpay_enabled: v }))}
               disabled={!canManage}
@@ -340,11 +353,25 @@ export function SettingsPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <FormField label="Razorpay Environment (Locked)" htmlFor="st-rzp-mode" hint="Live payments remain blocked until explicitly authorized">
-              <Input id="st-rzp-mode" value="Razorpay Mode: TEST (rzp_test_*)" disabled />
+            <FormField label="Razorpay Environment" htmlFor="st-rzp-mode" hint="Match your Supabase RAZORPAY_KEY_ID secret">
+              <Select
+                id="st-rzp-mode"
+                value={form.razorpay_mode}
+                onChange={(e) => setForm((f) => ({ ...f, razorpay_mode: e.target.value }))}
+                disabled={!canManage}
+              >
+                <option value="live">Live Mode (Real Payments — rzp_live_*)</option>
+                <option value="test">Test Mode (Sandbox — rzp_test_*)</option>
+              </Select>
             </FormField>
             <FormField label="Public Key ID (Optional Display)" htmlFor="st-rzp-key">
-              <Input id="st-rzp-key" value={form.razorpay_key_id} onChange={(e) => setForm((f) => ({ ...f, razorpay_key_id: e.target.value }))} disabled={!canManage} placeholder="rzp_test_..." />
+              <Input
+                id="st-rzp-key"
+                value={form.razorpay_key_id}
+                onChange={(e) => setForm((f) => ({ ...f, razorpay_key_id: e.target.value }))}
+                disabled={!canManage}
+                placeholder={form.razorpay_mode === 'live' ? 'rzp_live_...' : 'rzp_test_...'}
+              />
             </FormField>
             <FormField label="Server Secrets Status" hint="Configured via Supabase Secrets CLI / Dashboard">
               <Input value="Key Secret & Webhook Secret (Server-Only ••••••)" disabled />

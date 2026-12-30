@@ -3,7 +3,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildCorsHeaders, jsonResponse } from '../_shared/cors.ts';
-import { callRazorpayApi } from '../_shared/razorpay.ts';
+import { callRazorpayApi, resolveRazorpayCredentials } from '../_shared/razorpay.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -17,8 +17,6 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-    const razorpayKeyId = Deno.env.get('RAZORPAY_KEY_ID') ?? '';
-    const razorpayKeySecret = Deno.env.get('RAZORPAY_KEY_SECRET') ?? '';
 
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
@@ -48,16 +46,17 @@ Deno.serve(async (req) => {
       return jsonResponse({ invoice: data }, 200, req);
     }
 
-    if (!razorpayKeyId || !razorpayKeySecret) {
-      return jsonResponse({ error: 'Razorpay TEST MODE API secrets are not configured on the server' }, 503, req);
-    }
-    if (!razorpayKeyId.startsWith('rzp_test_')) {
-      return jsonResponse(
-        { error: 'Razorpay is locked to TEST MODE. Live credentials (non-rzp_test_*) are blocked.' },
-        403,
-        req
-      );
-    }
+    const { data: settings } = await adminClient
+      .from('business_settings')
+      .select('razorpay_mode')
+      .eq('singleton_key', 'default')
+      .maybeSingle();
+
+    const resolvePayCreds = (paymentMode?: string | null) =>
+      resolveRazorpayCredentials({
+        configuredMode: settings?.razorpay_mode,
+        paymentMode,
+      });
 
     if (action === 'reconcile_payment') {
       const paymentId = String(body.payment_id || '').trim();
@@ -72,6 +71,10 @@ Deno.serve(async (req) => {
       if (!payRow.razorpay_order_id) {
         return jsonResponse({ error: 'This payment has no Razorpay Order ID to reconcile' }, 400, req);
       }
+
+      const { keyId: razorpayKeyId, keySecret: razorpayKeySecret } = resolvePayCreds(
+        payRow.metadata_json?.razorpay_mode
+      );
 
       const listRes = await callRazorpayApi({
         path: `/orders/${encodeURIComponent(payRow.razorpay_order_id)}/payments`,
@@ -132,6 +135,10 @@ Deno.serve(async (req) => {
       if (amount > remaining + 0.001) {
         return jsonResponse({ error: `Refund amount exceeds remaining refundable balance (₹${remaining.toFixed(2)})` }, 400, req);
       }
+
+      const { keyId: razorpayKeyId, keySecret: razorpayKeySecret } = resolvePayCreds(
+        payRow.metadata_json?.razorpay_mode
+      );
 
       const amountPaise = Math.round(amount * 100);
       const rzpRefund = await callRazorpayApi({

@@ -120,7 +120,17 @@ export function CheckoutPage() {
     return () => {
       active = false;
     };
-  }, [customerProfile, profile, settings?.store_name]);
+  }, [
+    customerProfile?.id,
+    customerProfile?.full_name,
+    customerProfile?.email,
+    customerProfile?.phone,
+    profile?.id,
+    profile?.full_name,
+    profile?.email,
+    profile?.phone,
+    settings?.store_name,
+  ]);
 
   const effectiveAddress = useMemo(() => {
     if (fulfilmentType === 'pickup') return null;
@@ -180,11 +190,17 @@ export function CheckoutPage() {
     return () => clearTimeout(timer);
   }, [refreshServerTotals]);
 
+  useEffect(() => {
+    setPendingOrder(null);
+    setPaymentRetryMessage('');
+  }, [items, appliedCoupon, fulfilmentType, effectiveAddress?.postal_code, slotId]);
+
   const handleApplyCoupon = async (e) => {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
     const clean = couponInput.trim().toUpperCase();
     if (!clean) {
-      toast.error('Enter a coupon code.');
+      setAppliedCoupon('');
+      toast.info('Coupon code is optional — leave blank to proceed without one.');
       return;
     }
     setAppliedCoupon(clean);
@@ -690,7 +706,13 @@ export function CheckoutPage() {
                     </p>
                   </div>
                 </div>
-                <StatusBadge tone="gold">Razorpay • Test Mode</StatusBadge>
+                <StatusBadge
+                  tone={settings?.razorpay_mode === 'test' ? 'gold' : 'success'}
+                >
+                  {settings?.razorpay_mode === 'test'
+                    ? 'Razorpay • Test Mode'
+                    : 'Razorpay • Live'}
+                </StatusBadge>
               </label>
 
               {paymentRetryMessage && (
@@ -737,10 +759,10 @@ export function CheckoutPage() {
             ))}
           </div>
 
-          {/* Coupon Input */}
+          {/* Coupon Input (Optional) */}
           <div className="pt-3 border-t border-gold-border/60 space-y-2">
             <label htmlFor="chk-coupon" className="block text-xs font-semibold uppercase tracking-wider text-gold-light">
-              Promo / Coupon Code
+              Promo / Coupon Code <span className="text-taupe font-normal normal-case">(Optional)</span>
             </label>
             <div className="flex gap-2">
               <div className="relative flex-1">
@@ -748,8 +770,20 @@ export function CheckoutPage() {
                 <Input
                   id="chk-coupon"
                   value={couponInput}
-                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                  placeholder="Enter code"
+                  onChange={(e) => {
+                    const nextVal = e.target.value.toUpperCase();
+                    setCouponInput(nextVal);
+                    if (!nextVal.trim() && appliedCoupon) {
+                      setAppliedCoupon('');
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleApplyCoupon(e);
+                    }
+                  }}
+                  placeholder="Enter code (optional)"
                   className="pl-9 uppercase"
                 />
               </div>
@@ -774,6 +808,21 @@ export function CheckoutPage() {
               <p className="text-xs text-success flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" /> {preview.coupon.code}: -{formatCurrency(preview.coupon.discount_amount, symbol)}
               </p>
+            )}
+            {appliedCoupon && preview?.coupon && preview.coupon.valid === false && (
+              <div className="flex items-center justify-between gap-2 text-xs text-warning">
+                <span>Coupon not applied. You can still order without a coupon.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedCoupon('');
+                    setCouponInput('');
+                  }}
+                  className="text-gold-light font-semibold underline shrink-0"
+                >
+                  Skip Coupon
+                </button>
+              </div>
             )}
           </div>
 

@@ -4,7 +4,12 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildCorsHeaders, jsonResponse } from '../_shared/cors.ts';
-import { callRazorpayApi, sendTransactionalOrderEmail, verifyCheckoutSignature } from '../_shared/razorpay.ts';
+import {
+  callRazorpayApi,
+  resolveRazorpayCredentials,
+  sendTransactionalOrderEmail,
+  verifyCheckoutSignature,
+} from '../_shared/razorpay.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -20,18 +25,9 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-    const razorpayKeyId = Deno.env.get('RAZORPAY_KEY_ID') ?? '';
-    const razorpayKeySecret = Deno.env.get('RAZORPAY_KEY_SECRET') ?? '';
 
-    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey || !razorpayKeyId || !razorpayKeySecret) {
+    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
       return jsonResponse({ error: 'Server payment verification configuration is incomplete' }, 500, req);
-    }
-    if (!razorpayKeyId.startsWith('rzp_test_')) {
-      return jsonResponse(
-        { error: 'Razorpay is locked to TEST MODE. Live credentials (non-rzp_test_*) are blocked.' },
-        403,
-        req
-      );
     }
 
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
@@ -71,7 +67,7 @@ Deno.serve(async (req) => {
 
     const { data: paymentRow } = await adminClient
       .from('payments')
-      .select('id, razorpay_order_id, status')
+      .select('id, razorpay_order_id, status, metadata_json')
       .eq('order_id', orderId)
       .eq('razorpay_order_id', razorpayOrderId)
       .maybeSingle();
@@ -92,6 +88,29 @@ Deno.serve(async (req) => {
 
     if (!razorpayPaymentId || !razorpaySignature) {
       return jsonResponse({ error: 'razorpay_payment_id and razorpay_signature are required' }, 400, req);
+    }
+
+    const { data: settings } = await adminClient
+      .from('business_settings')
+      .select('razorpay_mode')
+      .eq('singleton_key', 'default')
+      .maybeSingle();
+
+    let razorpayKeyId = '';
+    let razorpayKeySecret = '';
+    try {
+      const creds = resolveRazorpayCredentials({
+        configuredMode: settings?.razorpay_mode,
+        paymentMode: paymentRow.metadata_json?.razorpay_mode,
+      });
+      razorpayKeyId = creds.keyId;
+      razorpayKeySecret = creds.keySecret;
+    } catch (credErr) {
+      return jsonResponse(
+        { error: credErr instanceof Error ? credErr.message : 'Server payment verification configuration is incomplete' },
+        503,
+        req
+      );
     }
 
     // 2. Cryptographic HMAC-SHA256 signature verification

@@ -3,7 +3,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { buildCorsHeaders, jsonResponse } from '../_shared/cors.ts';
-import { callRazorpayApi } from '../_shared/razorpay.ts';
+import { callRazorpayApi, resolveRazorpayCredentials } from '../_shared/razorpay.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -19,21 +19,9 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-    const razorpayKeyId = Deno.env.get('RAZORPAY_KEY_ID') ?? '';
-    const razorpayKeySecret = Deno.env.get('RAZORPAY_KEY_SECRET') ?? '';
 
     if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
       return jsonResponse({ error: 'Supabase server environment variables are missing' }, 500, req);
-    }
-    if (!razorpayKeyId || !razorpayKeySecret) {
-      return jsonResponse({ error: 'Razorpay TEST MODE secrets are not configured on the server' }, 503, req);
-    }
-    if (!razorpayKeyId.startsWith('rzp_test_')) {
-      return jsonResponse(
-        { error: 'Razorpay is locked to TEST MODE. Live credentials (non-rzp_test_*) are blocked.' },
-        403,
-        req
-      );
     }
 
     const userClient = createClient(supabaseUrl, supabaseAnonKey, {
@@ -50,19 +38,39 @@ Deno.serve(async (req) => {
     const existingOrderId = body.existing_order_id ? String(body.existing_order_id) : null;
 
     // Verify gateway is enabled in business_settings
-    const { data: settings } = await adminClient
+    const { data: settings, error: settingsErr } = await adminClient
       .from('business_settings')
       .select('store_name, razorpay_enabled, razorpay_mode, razorpay_methods_json, currency_code')
       .eq('singleton_key', 'default')
       .maybeSingle();
 
+    if (settingsErr && String(settingsErr.message || '').includes('does not exist')) {
+      return jsonResponse(
+        {
+          error:
+            'Database Phase 4 columns are missing. Execute database_phase2_migration.sql, database_phase3_migration.sql, and database_phase4_migration.sql in Supabase SQL Editor.',
+        },
+        400,
+        req
+      );
+    }
+
     if (settings && settings.razorpay_enabled === false) {
       return jsonResponse({ error: 'Online payments via Razorpay are currently disabled in Admin Settings.' }, 400, req);
     }
-    if (settings?.razorpay_mode === 'live') {
+
+    let razorpayKeyId = '';
+    let razorpayKeySecret = '';
+    let resolvedMode: 'live' | 'test' = 'live';
+    try {
+      const creds = resolveRazorpayCredentials({ configuredMode: settings?.razorpay_mode });
+      razorpayKeyId = creds.keyId;
+      razorpayKeySecret = creds.keySecret;
+      resolvedMode = creds.mode;
+    } catch (credErr) {
       return jsonResponse(
-        { error: 'Live payment mode is locked out. Application must remain in Razorpay TEST MODE.' },
-        403,
+        { error: credErr instanceof Error ? credErr.message : 'Razorpay credentials are not configured' },
+        503,
         req
       );
     }
@@ -152,6 +160,7 @@ Deno.serve(async (req) => {
           internal_order_id: orderId,
           order_number: orderNumber,
           user_id: userData.user.id,
+          razorpay_mode: resolvedMode,
         },
       },
     });
@@ -159,7 +168,7 @@ Deno.serve(async (req) => {
     // Upsert payment & insert attempt record
     const { data: existingPayment } = await adminClient
       .from('payments')
-      .select('id')
+      .select('id, metadata_json')
       .eq('order_id', orderId)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -176,6 +185,7 @@ Deno.serve(async (req) => {
           status: 'pending',
           verification_status: 'unverified',
           failure_reason: null,
+          metadata_json: { ...(existingPayment?.metadata_json || {}), razorpay_mode: resolvedMode },
         })
         .eq('id', paymentId);
     } else {
@@ -192,6 +202,7 @@ Deno.serve(async (req) => {
           currency,
           status: 'pending',
           verification_status: 'unverified',
+          metadata_json: { razorpay_mode: resolvedMode },
         })
         .select('id')
         .single();
@@ -224,6 +235,7 @@ Deno.serve(async (req) => {
     return jsonResponse(
       {
         key_id: razorpayKeyId,
+        razorpay_mode: resolvedMode,
         razorpay_order_id: rzpOrder.id,
         amount: amountPaise,
         currency,

@@ -45,7 +45,7 @@ BEGIN
     ALTER TABLE public.business_settings ADD COLUMN razorpay_enabled BOOLEAN NOT NULL DEFAULT true;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'business_settings' AND column_name = 'razorpay_mode') THEN
-    ALTER TABLE public.business_settings ADD COLUMN razorpay_mode TEXT NOT NULL DEFAULT 'test' CHECK (razorpay_mode IN ('test', 'live'));
+    ALTER TABLE public.business_settings ADD COLUMN razorpay_mode TEXT NOT NULL DEFAULT 'live' CHECK (razorpay_mode IN ('test', 'live'));
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'business_settings' AND column_name = 'razorpay_key_id') THEN
     ALTER TABLE public.business_settings ADD COLUMN razorpay_key_id TEXT;
@@ -516,6 +516,10 @@ $$;
 -- ============================================================================
 -- SECTION 6: TRUSTED GST + SHIPPING PREVIEW & PHASE 4 ORDER PLACEMENT UPDATE
 -- ============================================================================
+-- Replace the 4-argument Phase 2 overload cleanly without CASCADE so PostgreSQL
+-- never sees an ambiguous overload alongside the 5-argument Phase 4 signature.
+DROP FUNCTION IF EXISTS public.preview_checkout_totals(JSONB, public.fulfilment_type, TEXT, TEXT);
+
 CREATE OR REPLACE FUNCTION public.preview_checkout_totals(
   p_items JSONB,
   p_fulfilment_type public.fulfilment_type DEFAULT 'delivery',
@@ -897,6 +901,8 @@ BEGIN
 END;
 $$;
 
+GRANT EXECUTE ON FUNCTION public.preview_checkout_totals(JSONB, public.fulfilment_type, TEXT, TEXT, TEXT) TO anon, authenticated, service_role;
+
 -- Update place_customer_order so Razorpay awaits server-side gateway creation/verification
 CREATE OR REPLACE FUNCTION public.place_customer_order(p_payload JSONB)
 RETURNS JSONB
@@ -929,7 +935,7 @@ DECLARE
   v_slot_used INTEGER;
   v_order_id UUID;
   v_order_number TEXT;
-  v_lookup_token TEXT := encode(gen_random_bytes(16), 'hex');
+  v_lookup_token TEXT := replace(gen_random_uuid()::text, '-', '');
   v_item JSONB;
   v_prod public.products;
   v_var public.product_variants;
