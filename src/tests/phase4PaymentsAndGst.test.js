@@ -3,6 +3,7 @@ import { calculateGstDisplayBreakdown, GST_RATE_OPTIONS } from '../utils/pricing
 import { buildEstimatedCheckoutPreview } from '../services/checkoutService';
 import { buildPrintableInvoiceDocument, issueOrderInvoice } from '../services/invoiceService';
 import {
+  buildRazorpayCheckoutOptions,
   createRazorpayOrder,
   fetchAdminPaymentLedger,
   initiateAdminRefund,
@@ -587,5 +588,28 @@ describe('Phase 4 payment signature verification, statuses & RBAC security', () 
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('builds Razorpay checkout options with dark backdrop and explicit full payment blocks', () => {
+    const opts = buildRazorpayCheckoutOptions({
+      rzpInit: {
+        key_id: 'rzp_live_123',
+        amount: 87500,
+        currency: 'INR',
+        order_number: 'BB-123',
+        razorpay_order_id: 'order_123',
+        enabled_methods: { upi: true, card: true, netbanking: true, wallet: false },
+      },
+      handler: vi.fn(),
+      ondismiss: vi.fn(),
+    });
+
+    expect(opts.theme.backdrop_color).toBe('rgba(8, 8, 7, 0.82)');
+    expect(opts.config.display.preferences.show_default_blocks).toBe(false);
+    expect(opts.config.display.blocks.payment_methods.instruments).toEqual([
+      { method: 'upi' },
+      { method: 'card' },
+      { method: 'netbanking' },
+    ]);
   });
 });

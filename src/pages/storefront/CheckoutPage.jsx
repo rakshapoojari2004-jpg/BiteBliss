@@ -7,6 +7,7 @@ import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import { buildRpcOrderItems, placeCustomerOrder, previewCheckoutTotals } from '../../services/checkoutService';
 import {
+  buildRazorpayCheckoutOptions,
   createRazorpayOrder,
   loadRazorpayCheckoutScript,
   reportRazorpayFailure,
@@ -268,53 +269,49 @@ export function CheckoutPage() {
 
       setPendingOrder({ orderId: rzpInit.order_id, orderNumber: rzpInit.order_number });
 
-      const rzp = new RazorpayCtor({
-        key: rzpInit.key_id,
-        amount: rzpInit.amount,
-        currency: rzpInit.currency || 'INR',
-        name: rzpInit.store_name || settings?.store_name || 'Bite & Bliss',
-        description: `Order ${rzpInit.order_number}`,
-        order_id: rzpInit.razorpay_order_id,
-        prefill: rzpInit.prefill || { name: custName.trim(), email: custEmail.trim(), contact: custPhone.trim() },
-        theme: { color: '#C9A45C' },
-        handler: async (response) => {
-          setPlacingOrder(true);
-          try {
-            const verified = await verifyRazorpayPayment({
-              orderId: rzpInit.order_id,
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
-            });
-            if (!verified?.verified) {
-              setPaymentRetryMessage(verified?.message || 'Payment verification is pending confirmation.');
-              toast.info(verified?.message || 'Payment is awaiting gateway capture.');
-              return;
-            }
-            await clearCart();
-            toast.success(`Payment verified & order ${verified.order_number} confirmed!`);
-            navigate('/order-confirmation', {
-              state: {
-                orderResult: {
-                  order_id: verified.order_id,
-                  order_number: verified.order_number,
-                  order_status: verified.order_status,
-                  payment_status: verified.payment_status,
-                  payment_reference: verified.razorpay_payment_id,
-                  invoice_number: verified.invoice_number,
-                  total_amount: verified.total_amount ?? rzpInit.amount / 100,
+      const rzp = new RazorpayCtor(
+        buildRazorpayCheckoutOptions({
+          rzpInit,
+          storeName: settings?.store_name || 'Bite & Bliss',
+          description: `Order ${rzpInit.order_number}`,
+          prefill: { name: custName.trim(), email: custEmail.trim(), contact: custPhone.trim() },
+          handler: async (response) => {
+            setPlacingOrder(true);
+            try {
+              const verified = await verifyRazorpayPayment({
+                orderId: rzpInit.order_id,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              });
+              if (!verified?.verified) {
+                setPaymentRetryMessage(verified?.message || 'Payment verification is pending confirmation.');
+                toast.info(verified?.message || 'Payment is awaiting gateway capture.');
+                return;
+              }
+              await clearCart();
+              toast.success(`Payment verified & order ${verified.order_number} confirmed!`);
+              navigate('/order-confirmation', {
+                state: {
+                  orderResult: {
+                    order_id: verified.order_id,
+                    order_number: verified.order_number,
+                    order_status: verified.order_status,
+                    payment_status: verified.payment_status,
+                    payment_reference: verified.razorpay_payment_id,
+                    invoice_number: verified.invoice_number,
+                    total_amount: verified.total_amount ?? rzpInit.amount / 100,
+                  },
                 },
-              },
-              replace: true,
-            });
-          } catch (verErr) {
-            setPaymentRetryMessage(getErrorMessage(verErr, 'Payment signature verification failed.'));
-            toast.error(getErrorMessage(verErr, 'Payment verification failed.'));
-          } finally {
-            setPlacingOrder(false);
-          }
-        },
-        modal: {
+                replace: true,
+              });
+            } catch (verErr) {
+              setPaymentRetryMessage(getErrorMessage(verErr, 'Payment signature verification failed.'));
+              toast.error(getErrorMessage(verErr, 'Payment verification failed.'));
+            } finally {
+              setPlacingOrder(false);
+            }
+          },
           ondismiss: async () => {
             await reportRazorpayFailure({
               orderId: rzpInit.order_id,
@@ -326,8 +323,8 @@ export function CheckoutPage() {
             );
             setPlacingOrder(false);
           },
-        },
-      });
+        })
+      );
 
       rzp.on('payment.failed', async (failResp) => {
         const desc = failResp?.error?.description || 'Payment failed at Razorpay gateway.';

@@ -106,12 +106,16 @@ vi.mock('../services/checkoutService', () => ({
   placeCustomerOrder: (...args) => mockPlaceCustomerOrder(...args),
 }));
 
-vi.mock('../services/paymentService', () => ({
-  createRazorpayOrder: (...args) => mockCreateRazorpayOrder(...args),
-  verifyRazorpayPayment: (...args) => mockVerifyRazorpayPayment(...args),
-  loadRazorpayCheckoutScript: (...args) => mockLoadRazorpayCheckoutScript(...args),
-  reportRazorpayFailure: vi.fn().mockResolvedValue(null),
-}));
+vi.mock('../services/paymentService', async () => {
+  const actual = await vi.importActual('../services/paymentService');
+  return {
+    ...actual,
+    createRazorpayOrder: (...args) => mockCreateRazorpayOrder(...args),
+    verifyRazorpayPayment: (...args) => mockVerifyRazorpayPayment(...args),
+    loadRazorpayCheckoutScript: (...args) => mockLoadRazorpayCheckoutScript(...args),
+    reportRazorpayFailure: vi.fn().mockResolvedValue(null),
+  };
+});
 
 describe('Checkout optional coupon & live Razorpay flow', () => {
   beforeEach(() => {

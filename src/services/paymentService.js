@@ -60,6 +60,60 @@ export function loadRazorpayCheckoutScript() {
   return razorpayScriptPromise;
 }
 
+export function buildRazorpayCheckoutOptions({
+  rzpInit,
+  storeName = 'Bite & Bliss',
+  description = '',
+  prefill = {},
+  handler,
+  ondismiss,
+}) {
+  const methods = rzpInit?.enabled_methods || { upi: true, card: true, netbanking: true, wallet: false };
+  const instruments = [];
+  if (methods.upi !== false) instruments.push({ method: 'upi' });
+  if (methods.card !== false) instruments.push({ method: 'card' });
+  if (methods.netbanking !== false) instruments.push({ method: 'netbanking' });
+  if (methods.wallet) instruments.push({ method: 'wallet' });
+
+  const options = {
+    key: rzpInit.key_id,
+    amount: rzpInit.amount,
+    currency: rzpInit.currency || 'INR',
+    name: rzpInit.store_name || storeName,
+    description: description || `Order ${rzpInit.order_number || ''}`.trim(),
+    order_id: rzpInit.razorpay_order_id,
+    prefill: rzpInit.prefill || prefill,
+    theme: {
+      color: '#C9A45C',
+      backdrop_color: 'rgba(8, 8, 7, 0.82)',
+    },
+    handler,
+    modal: {
+      backdropclose: false,
+      ondismiss,
+    },
+  };
+
+  if (instruments.length > 0) {
+    options.config = {
+      display: {
+        blocks: {
+          payment_methods: {
+            name: 'Pay Using',
+            instruments,
+          },
+        },
+        sequence: ['block.payment_methods'],
+        preferences: {
+          show_default_blocks: false,
+        },
+      },
+    };
+  }
+
+  return options;
+}
+
 export async function createRazorpayOrder(payload) {
   const client = requireSupabase();
   const data = await invokeEdgeFunction(

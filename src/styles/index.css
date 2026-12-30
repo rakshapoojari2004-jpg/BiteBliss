@@ -34,3 +34,34 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Razorpay Checkout: prevent dark color-scheme from forcing an opaque white iframe canvas,
+   and display the mobile payment sheet large & centered instead of pinned to the bottom edge. */
+.razorpay-container,
+body .razorpay-container > iframe.razorpay-checkout-frame {
+  color-scheme: light;
+  background: transparent !important;
+}
+
+@media (max-width: 640px) {
+  body .razorpay-container {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 12px !important;
+  }
+
+  body .razorpay-container > iframe.razorpay-checkout-frame {
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    width: min(440px, calc(100vw - 24px)) !important;
+    height: min(640px, 84dvh) !important;
+    min-height: min(540px, 78dvh) !important;
+    max-height: 86dvh !important;
+    border-radius: 16px !important;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72) !important;
+    overflow: hidden !important;
+  }
+}

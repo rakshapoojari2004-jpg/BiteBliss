@@ -8,6 +8,7 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { cancelMyOrder, fetchMyOrderDetail } from '../../services/customerService';
 import { openPrintableInvoiceWindow } from '../../services/invoiceService';
 import {
+  buildRazorpayCheckoutOptions,
   createRazorpayOrder,
   loadRazorpayCheckoutScript,
   reportRazorpayFailure,
@@ -101,36 +102,31 @@ export function AccountOrderDetailPage() {
         createRazorpayOrder({ existing_order_id: order.id }),
         loadRazorpayCheckoutScript(),
       ]);
-      const rzp = new RazorpayCtor({
-        key: rzpInit.key_id,
-        amount: rzpInit.amount,
-        currency: rzpInit.currency || 'INR',
-        name: rzpInit.store_name || settings?.store_name || 'Bite & Bliss',
-        description: `Order ${order.order_number}`,
-        order_id: rzpInit.razorpay_order_id,
-        prefill: rzpInit.prefill || {},
-        theme: { color: '#C9A45C' },
-        handler: async (response) => {
-          try {
-            const verified = await verifyRazorpayPayment({
-              orderId: order.id,
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
-            });
-            if (verified?.verified) {
-              toast.success('Payment verified and order confirmed!');
-            } else {
-              toast.info(verified?.message || 'Payment verification pending.');
+      const rzp = new RazorpayCtor(
+        buildRazorpayCheckoutOptions({
+          rzpInit,
+          storeName: settings?.store_name || 'Bite & Bliss',
+          description: `Order ${order.order_number}`,
+          handler: async (response) => {
+            try {
+              const verified = await verifyRazorpayPayment({
+                orderId: order.id,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              });
+              if (verified?.verified) {
+                toast.success('Payment verified and order confirmed!');
+              } else {
+                toast.info(verified?.message || 'Payment verification pending.');
+              }
+              load();
+            } catch (verErr) {
+              toast.error(getErrorMessage(verErr, 'Payment verification failed.'));
+            } finally {
+              setRetryingPayment(false);
             }
-            load();
-          } catch (verErr) {
-            toast.error(getErrorMessage(verErr, 'Payment verification failed.'));
-          } finally {
-            setRetryingPayment(false);
-          }
-        },
-        modal: {
+          },
           ondismiss: async () => {
             await reportRazorpayFailure({
               orderId: order.id,
@@ -139,8 +135,8 @@ export function AccountOrderDetailPage() {
             });
             setRetryingPayment(false);
           },
-        },
-      });
+        })
+      );
       rzp.open();
     } catch (err) {
       toast.error(getErrorMessage(err, 'Unable to start payment retry.'));
