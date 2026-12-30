@@ -612,4 +612,58 @@ describe('Phase 4 payment signature verification, statuses & RBAC security', () 
       { method: 'netbanking' },
     ]);
   });
+
+  it('refreshes stale session automatically and retries once on 401 Edge Function error', async () => {
+    const invokeMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: null,
+        error: {
+          name: 'FunctionsHttpError',
+          message: 'Edge Function returned a non-2xx status code',
+          context: new Response(JSON.stringify({ error: 'Invalid or expired session' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          key_id: 'rzp_live_refreshed',
+          razorpay_order_id: 'order_refreshed',
+          order_id: 'ord-1',
+          amount: 50000,
+        },
+        error: null,
+      });
+
+    requireSupabase.mockReturnValueOnce({
+      auth: {
+        getSession: vi.fn().mockResolvedValue({
+          data: {
+            session: {
+              access_token: 'stale-jwt',
+              expires_at: Math.floor(Date.now() / 1000) + 600,
+            },
+          },
+        }),
+        refreshSession: vi.fn().mockResolvedValue({
+          data: {
+            session: {
+              access_token: 'fresh-jwt',
+              expires_at: Math.floor(Date.now() / 1000) + 3600,
+            },
+          },
+        }),
+        signOut: vi.fn().mockResolvedValue({}),
+      },
+      functions: { invoke: invokeMock },
+    });
+
+    const res = await createRazorpayOrder({ items: [{ product_id: 'p1', quantity: 1 }] });
+    expect(res.key_id).toBe('rzp_live_refreshed');
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(invokeMock.mock.calls[0][1].headers.Authorization).toBe('Bearer stale-jwt');
+    expect(invokeMock.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh-jwt');
+  });
 });

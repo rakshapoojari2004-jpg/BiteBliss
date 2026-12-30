@@ -1,7 +1,7 @@
 // Supabase Edge Function: razorpay-create-order
 // Creates (or retries) an internal order and generates a Razorpay Order ID via server-only API secrets.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { authenticateEdgeRequest } from '../_shared/auth.ts';
 import { buildCorsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { callRazorpayApi, resolveRazorpayCredentials } from '../_shared/razorpay.ts';
 
@@ -11,28 +11,12 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return jsonResponse({ error: 'Authentication required' }, 401, req);
+    const auth = await authenticateEdgeRequest(req);
+    if ('error' in auth) {
+      return jsonResponse({ error: auth.error }, auth.status, req);
     }
-
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-
-    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
-      return jsonResponse({ error: 'Supabase server environment variables are missing' }, 500, req);
-    }
-
-    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
-
-    const { data: userData, error: userErr } = await userClient.auth.getUser();
-    if (userErr || !userData?.user) {
-      return jsonResponse({ error: 'Invalid or expired session' }, 401, req);
-    }
+    const { user, userClient, adminClient } = auth;
+    const userData = { user };
 
     const body = await req.json().catch(() => ({}));
     const existingOrderId = body.existing_order_id ? String(body.existing_order_id) : null;

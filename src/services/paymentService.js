@@ -1,35 +1,101 @@
 import { requireSupabase } from './supabaseClient';
 import { extractEdgeFunctionError, isMissingDatabaseObjectError } from '../utils/formatters';
 
-async function invokeEdgeFunction(client, functionName, body, fallbackMessage) {
-  let invokeOptions = { body };
+function isAuthErrorStatusOrMessage(error, msg = '') {
+  const status = error?.context?.status;
+  const lower = String(msg || error?.message || '').toLowerCase();
+  return (
+    status === 401 ||
+    lower.includes('invalid or expired session') ||
+    lower.includes('invalid session') ||
+    lower.includes('authentication required') ||
+    lower.includes('jwt expired')
+  );
+}
 
-  if (client?.auth && typeof client.auth.getSession === 'function') {
+async function getValidAccessToken(client, { forceRefresh = false } = {}) {
+  if (!client?.auth || typeof client.auth.getSession !== 'function') {
+    return { supported: false, token: null };
+  }
+
+  let session = null;
+  if (!forceRefresh) {
     const { data: sessionData } = await client.auth.getSession().catch(() => ({ data: null }));
-    let session = sessionData?.session || null;
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (session?.expires_at && session.expires_at - nowSec < 60 && typeof client.auth.refreshSession === 'function') {
-      const { data: refreshed } = await client.auth.refreshSession().catch(() => ({ data: null }));
-      if (refreshed?.session) {
-        session = refreshed.session;
-      }
-    }
-    if (session?.access_token) {
-      invokeOptions = {
-        ...invokeOptions,
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      };
+    session = sessionData?.session || null;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const needsRefresh =
+    forceRefresh ||
+    !session?.access_token ||
+    (session?.expires_at && session.expires_at - nowSec < 120);
+
+  if (needsRefresh && typeof client.auth.refreshSession === 'function') {
+    const { data: refreshed } = await client.auth.refreshSession().catch(() => ({ data: null }));
+    if (refreshed?.session?.access_token) {
+      session = refreshed.session;
+    } else if (forceRefresh) {
+      session = null;
     }
   }
 
-  const { data, error } = await client.functions.invoke(functionName, invokeOptions);
-  if (error) {
-    throw new Error(await extractEdgeFunctionError(error, fallbackMessage));
+  return { supported: true, token: session?.access_token || null };
+}
+
+function createSessionExpiredError() {
+  const err = new Error('Your login session expired. Please sign in again to continue payment.');
+  err.code = 'SESSION_EXPIRED';
+  return err;
+}
+
+async function invokeEdgeFunction(client, functionName, body, fallbackMessage) {
+  const initialAuth = await getValidAccessToken(client, { forceRefresh: false });
+  if (initialAuth.supported && !initialAuth.token) {
+    if (typeof client.auth?.signOut === 'function') {
+      await client.auth.signOut().catch(() => {});
+    }
+    throw createSessionExpiredError();
   }
-  if (data?.error) {
-    throw new Error(data.error);
+
+  const callWithToken = async (token) => {
+    const invokeOptions = token
+      ? { body, headers: { Authorization: `Bearer ${token}` } }
+      : { body };
+    return client.functions.invoke(functionName, invokeOptions);
+  };
+
+  let { data, error } = await callWithToken(initialAuth.token);
+  if (!error && !data?.error) {
+    return data;
   }
-  return data;
+
+  let message = error
+    ? await extractEdgeFunctionError(error, fallbackMessage)
+    : String(data?.error || fallbackMessage);
+
+  if (initialAuth.supported && isAuthErrorStatusOrMessage(error, message)) {
+    const refreshedAuth = await getValidAccessToken(client, { forceRefresh: true });
+    if (refreshedAuth.token && refreshedAuth.token !== initialAuth.token) {
+      const retryRes = await callWithToken(refreshedAuth.token);
+      if (!retryRes.error && !retryRes.data?.error) {
+        return retryRes.data;
+      }
+      error = retryRes.error;
+      data = retryRes.data;
+      message = error
+        ? await extractEdgeFunctionError(error, fallbackMessage)
+        : String(data?.error || fallbackMessage);
+    }
+
+    if (isAuthErrorStatusOrMessage(error, message)) {
+      if (typeof client.auth?.signOut === 'function') {
+        await client.auth.signOut().catch(() => {});
+      }
+      throw createSessionExpiredError();
+    }
+  }
+
+  throw new Error(message);
 }
 
 let razorpayScriptPromise = null;

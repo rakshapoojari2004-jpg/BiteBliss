@@ -1,7 +1,7 @@
 // Supabase Edge Function: razorpay-admin-actions
 // Admin operations: payment reconciliation against Razorpay API, refund initiation, and invoice issuance.
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { authenticateEdgeRequest } from '../_shared/auth.ts';
 import { buildCorsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { callRazorpayApi, resolveRazorpayCredentials } from '../_shared/razorpay.ts';
 
@@ -11,20 +11,12 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const authHeader = req.headers.get('Authorization');
-    if (!authHeader) return jsonResponse({ error: 'Authentication required' }, 401, req);
-
-    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-
-    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
-
-    const { data: userData, error: userErr } = await userClient.auth.getUser();
-    if (userErr || !userData?.user) return jsonResponse({ error: 'Invalid session' }, 401, req);
+    const auth = await authenticateEdgeRequest(req);
+    if ('error' in auth) {
+      return jsonResponse({ error: auth.error }, auth.status, req);
+    }
+    const { user, userClient, adminClient } = auth;
+    const userData = { user };
 
     const { data: canManageOrders } = await userClient.rpc('has_permission', { p_permission: 'orders.manage' });
     if (!canManageOrders) {

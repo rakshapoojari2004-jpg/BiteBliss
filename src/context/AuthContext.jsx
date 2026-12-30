@@ -126,9 +126,33 @@ export function AuthProvider({ children }) {
       loadAccessProfile(nextSession);
     });
 
+    const syncSessionOnWake = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const { data } = await supabase.auth.getSession().catch(() => ({ data: null }));
+      const active = data?.session || null;
+      if (!active) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (active.expires_at && active.expires_at - nowSec < 180) {
+        await supabase.auth.refreshSession().catch(() => {});
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', syncSessionOnWake);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', syncSessionOnWake);
+    }
+
     return () => {
       mounted = false;
       listener?.subscription?.unsubscribe();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', syncSessionOnWake);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncSessionOnWake);
+      }
     };
   }, [loadAccessProfile]);
 

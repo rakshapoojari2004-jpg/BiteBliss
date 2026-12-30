@@ -341,6 +341,9 @@ export function CheckoutPage() {
       rzp.open();
     } catch (err) {
       toast.error(getErrorMessage(err, 'Unable to start Razorpay Checkout.'));
+      if (err?.code === 'SESSION_EXPIRED') {
+        navigate('/login', { state: { from: { pathname: '/checkout' } } });
+      }
       setPlacingOrder(false);
     }
   };
