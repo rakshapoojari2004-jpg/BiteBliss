@@ -237,22 +237,15 @@ export async function fetchPublicProductBySlug(slug) {
     return normalizeProductDetailArrays(cached);
   }
   const client = requireSupabase();
-  const detailSelect = `
-    ${PUBLIC_PRODUCT_SELECT},
-    product_customization_options(*)
-  `;
   let { data, error } = await client
     .from('products')
-    .select(detailSelect)
+    .select(PUBLIC_PRODUCT_SELECT)
     .eq('slug', slug)
     .eq('is_active', true)
     .maybeSingle();
 
   if (error && (error.message?.includes('product_reviews') || isMissingDatabaseObjectError(error))) {
-    const fallbackSelect = `
-      ${PUBLIC_PRODUCT_SELECT.replace(',\n  product_reviews(id, rating, is_approved)', '')},
-      product_customization_options(*)
-    `;
+    const fallbackSelect = PUBLIC_PRODUCT_SELECT.replace(',\n  product_reviews(id, rating, is_approved)', '');
     const fb = await client
       .from('products')
       .select(fallbackSelect)

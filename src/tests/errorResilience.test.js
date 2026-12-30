@@ -18,6 +18,7 @@ import {
   fetchPublicBusinessSettings,
   fetchPublicCategories,
   fetchPublicOffers,
+  fetchPublicProductBySlug,
   fetchPublicProducts,
   submitProductReview,
   subscribeNewsletter,
@@ -590,5 +591,36 @@ describe('customer order history & address fallback', () => {
     expect(anonCats[0]?.image_url).toBe('https://cdn.example/cakes.jpg');
     expect(anonBanners[0]?.image_url).toBe('https://cdn.example/banner.jpg');
     expect(anonProducts[0]?.product_images[0]?.image_url).toBe('https://cdn.example/truffle.jpg');
+  });
+
+  it('fetchPublicProductBySlug includes product_customization_options once without duplicate PostgREST embeds', async () => {
+    let capturedSelect = '';
+    const chain = {
+      select: vi.fn((sel) => {
+        capturedSelect = sel;
+        return chain;
+      }),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({
+        data: {
+          id: 'prod-tiramisu',
+          name: 'Classic Tiramisu',
+          slug: 'classic-tiramisu',
+          product_images: [],
+          product_variants: [],
+          product_customization_options: [
+            { id: 'opt-1', option_key: 'choose_tiramisu_size', option_label: 'Choose Tiramisu Size', is_active: true, display_order: 0 },
+          ],
+        },
+        error: null,
+      }),
+    };
+    supabaseClientModule.requireSupabase.mockReturnValue({ from: () => chain });
+
+    const product = await fetchPublicProductBySlug('classic-tiramisu');
+    expect(product?.slug).toBe('classic-tiramisu');
+    expect(product?.product_customization_options).toHaveLength(1);
+    const occurrences = capturedSelect.match(/product_customization_options\(/g) || [];
+    expect(occurrences).toHaveLength(1);
   });
 });
